@@ -1,2 +1,1 @@
-diagnose-top=U21
-Request: one verified U21 diagnostic cold video and passive typed toolbar observation without input.
+Request: synthetic return capabilities only

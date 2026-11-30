@@ -23,6 +23,7 @@ jobs:
           first_line=${marker%%$'\n'*}
           case "$first_line" in
             "Request: synthetic return slot only") mode=synthetic-return ;;
+            "Request: synthetic return capabilities only") mode=synthetic-capabilities ;;
             "fixture=W18") fixture=W18 ;;
             "fixture=W19") fixture=W19 ;;
             "calibrate=W19") mode=calibrate; fixture=W19 ;;

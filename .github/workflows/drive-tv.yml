@@ -24,6 +24,7 @@ on:
           - passive-trace
           - upgrade
           - synthetic-return
+          - synthetic-capabilities
       direction_plan:
         description: Fixed D-pad sequence for visual calibration
         type: choice
@@ -204,3 +205,45 @@ jobs:
       - name: Clear disposable locator
         if: always()
         run: rm -f -- "$RUNNER_TEMP/w17-slot"
+
+  synthetic-capabilities:
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && inputs.mode == 'synthetic-capabilities'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Checkout fixed synthetic capability probe
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Obtain narrow short-lived Drive token
+        id: drive
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: apple-tv-testing
+          workload_identity_provider: projects/661080022594/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: github-drive-runner@apple-tv-testing.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/drive.file
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Probe synthetic Drive create in service-account storage
+        env:
+          PROBE_TOKEN: ${{ steps.drive.outputs.access_token }}
+        run: python3 -B tools/return_capabilities.py drive
+      - name: Obtain short-lived read-only Cloud token
+        id: storage
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: apple-tv-testing
+          workload_identity_provider: projects/661080022594/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: github-drive-runner@apple-tv-testing.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/devstorage.read_only
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Probe existing Cloud Storage bucket discovery
+        env:
+          PROBE_TOKEN: ${{ steps.storage.outputs.access_token }}
+        run: python3 -B tools/return_capabilities.py storage
