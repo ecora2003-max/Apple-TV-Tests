@@ -1,6 +1,7 @@
 """Trusted mapping of fixture selectors to signed bytes and public source commits."""
 from dataclasses import dataclass
 import os
+import re
 import sys
 
 
@@ -64,12 +65,36 @@ U23_UPGRADE_FIXTURES = {
 }
 
 
+# Set only from the reviewed, signed U24 artifact and its published harness commit.
+U24_SIGNED_IDENTITY: tuple[int, str, str] | None = (94_515_489,
+    "835b61d8003e0a0abf06db85d818fc9e9afb5809c5dea0194b77d6a71bb8c0a2",
+    "0e41d80849bcb874923a031797e072c0bd299ba8")
+
+
+def u24_upgrade_pair():
+    if (os.environ.get("TV_FIXTURE") != "U24" or os.environ.get("TV_MODE") != "upgrade"
+            or os.environ.get("TV_CALIBRATION_PLAN") != "standard"):
+        raise ValueError("unsupported U24 upgrade profile")
+    if U24_SIGNED_IDENTITY is None:
+        raise ValueError("U24 signed fixture has not been pinned")
+    size, digest, source = U24_SIGNED_IDENTITY
+    if (type(size) is not int or size <= 0 or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not re.fullmatch(r"[0-9a-f]{40}", source) or digest == U23_UPGRADE_FIXTURES["upgrade"].sha256):
+        raise ValueError("invalid U24 signed identity")
+    return {
+        "baseline": U23_UPGRADE_FIXTURES["upgrade"],
+        "upgrade": Fixture("U24", "Apple Music TV U24.apk", size, digest, source, "1626", "7.0.0"),
+    }
+
+
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
     if os.environ.get("TV_MODE") == "focus-origin":
         if key == "U23" and os.environ.get("TV_CALIBRATION_PLAN") == "standard" and "TV_UPGRADE_ROLE" not in os.environ:
             return U23_UPGRADE_FIXTURES["upgrade"]
         raise ValueError("unsupported focus origin fixture")
+    if key == "U24":
+        return u24_upgrade_pair()["upgrade"]
     if os.environ.get("TV_MODE") == "new-entry-route" and key == NEW_ENTRY_DIAGNOSTIC.label:
         return NEW_ENTRY_DIAGNOSTIC
     if (key == "U23" and os.environ.get("TV_MODE") == "calibrate"
@@ -94,6 +119,10 @@ def transfer_fixture():
     if os.environ.get("TV_MODE") == "focus-origin" or role is None:
         return selected()
     key = os.environ.get("TV_FIXTURE")
+    if key == "U24":
+        if role not in ("baseline", "upgrade"):
+            raise ValueError("unsupported upgrade role")
+        return u24_upgrade_pair()[role]
     if key == "U23" and os.environ.get("TV_MODE") == "upgrade" and role in U23_UPGRADE_FIXTURES:
         return U23_UPGRADE_FIXTURES[role]
     if key == "U22" and os.environ.get("TV_MODE") == "upgrade" and role in U22_UPGRADE_FIXTURES:

@@ -42,6 +42,7 @@ jobs:
             "upgrade=TV7-U19") mode=upgrade; fixture=W19 ;;
             "upgrade=U21-U22") mode=upgrade; fixture=U22 ;;
             "upgrade=U22-U23") mode=upgrade; fixture=U23 ;;
+            "upgrade=U23-U24") mode=upgrade; fixture=U24 ;;
             "fixture=W17"|"Request: "*) ;;
             *) echo "Unrecognized test request"; exit 1 ;;
           esac

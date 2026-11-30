@@ -17,6 +17,7 @@ on:
           - U22
           - U22-NEW-DIAG
           - U23
+          - U24
       mode:
         description: Runtime, in-place upgrade or disposable synthetic transfer test
         type: choice
@@ -51,7 +52,7 @@ concurrency:
 
 jobs:
   probe:
-    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && (inputs.direction_plan != 'top-endpoints' || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'U23'))) && ((inputs.mode == 'runtime' && (inputs.fixture == 'W17' || inputs.fixture == 'W18' || inputs.fixture == 'W19')) || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'W19' || (inputs.fixture == 'U23' && inputs.direction_plan == 'top-endpoints'))) || (inputs.mode == 'upgrade' && (inputs.fixture == 'W19' || ((inputs.fixture == 'U22' || inputs.fixture == 'U23') && inputs.direction_plan == 'standard'))) || ((inputs.mode == 'passive-trace' || inputs.mode == 'search-route') && inputs.fixture == 'U21-DIAG' && inputs.direction_plan == 'standard') || (inputs.mode == 'focus-origin' && inputs.fixture == 'U23' && inputs.direction_plan == 'standard') || (inputs.mode == 'new-entry-route' && inputs.fixture == 'U22-NEW-DIAG' && inputs.direction_plan == 'standard'))
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && (inputs.direction_plan != 'top-endpoints' || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'U23'))) && ((inputs.mode == 'runtime' && (inputs.fixture == 'W17' || inputs.fixture == 'W18' || inputs.fixture == 'W19')) || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'W19' || (inputs.fixture == 'U23' && inputs.direction_plan == 'top-endpoints'))) || (inputs.mode == 'upgrade' && (inputs.fixture == 'W19' || ((inputs.fixture == 'U22' || inputs.fixture == 'U23' || inputs.fixture == 'U24') && inputs.direction_plan == 'standard'))) || ((inputs.mode == 'passive-trace' || inputs.mode == 'search-route') && inputs.fixture == 'U21-DIAG' && inputs.direction_plan == 'standard') || (inputs.mode == 'focus-origin' && inputs.fixture == 'U23' && inputs.direction_plan == 'standard') || (inputs.mode == 'new-entry-route' && inputs.fixture == 'U22-NEW-DIAG' && inputs.direction_plan == 'standard'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:

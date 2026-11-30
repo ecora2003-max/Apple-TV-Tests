@@ -1,6 +1,7 @@
 """Targeted offline tests for the API 34 package state and rejected replacement."""
 from contextlib import nullcontext
 from dataclasses import replace
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -55,6 +56,20 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue(expected["version_step_1623_to_1624"])
         unexpected = upgrade.change_checks(state, updated, pair["baseline"], pair["upgrade"])
         self.assertFalse(unexpected["version_step_1623_to_1624"])
+
+    def test_u24_profile_verifies_only_1625_to_1626(self):
+        profile = {"TV_FIXTURE": "U24", "TV_MODE": "upgrade", "TV_CALIBRATION_PLAN": "standard"}
+        with patch("fixtures.U24_SIGNED_IDENTITY", (1, "a" * 64, "b" * 40)), patch.dict(os.environ, profile, clear=True):
+            pair = upgrade.u24_upgrade_pair()
+        state = upgrade.package_state(DUMP, LISTED, "0", "+0000")
+        before = replace(state, code=1625)
+        after = replace(before, code=1626, last=before.last.replace(second=8))
+        def version_matches(start, end):
+            return upgrade.change_checks(start, end, pair["baseline"], pair["upgrade"])["version_step_1625_to_1626"]
+
+        self.assertTrue(version_matches(before, after))
+        self.assertFalse(version_matches(replace(before, code=1624), after))
+        self.assertFalse(version_matches(before, replace(after, code=1625)))
 
     def test_crash_scope_excludes_prior_events_other_apps_and_normal_kill(self):
         lines = [

@@ -45,6 +45,53 @@ class FixtureIdentityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     transfer_fixture()
 
+    def test_u24_uses_the_signed_u23_baseline_and_standard_upgrade_only(self):
+        profile = {"TV_FIXTURE": "U24", "TV_MODE": "upgrade", "TV_CALIBRATION_PLAN": "standard"}
+        identity = (1234, "a" * 64, "b" * 40)
+        with patch("fixtures.U24_SIGNED_IDENTITY", identity), patch.dict(os.environ, profile, clear=True):
+            candidate = selected()
+            self.assertEqual((candidate.label, candidate.version_code, candidate.version_name), ("U24", "1626", "7.0.0"))
+            self.assertEqual((candidate.size, candidate.sha256, candidate.source), identity)
+            with patch.dict(os.environ, TV_UPGRADE_ROLE="baseline"):
+                baseline = transfer_fixture()
+                self.assertIs(baseline, U23_UPGRADE_FIXTURES["upgrade"])
+                self.assertEqual((baseline.version_code, baseline.size, baseline.sha256), ("1625", 94_482_721,
+                    "d7079eb9acbf2bc632c2d8198f37ad0b2937ed1aa500f6c9cbe0b37755c258bb"))
+            with patch.dict(os.environ, TV_UPGRADE_ROLE="upgrade"):
+                self.assertEqual(transfer_fixture(), candidate)
+            with patch.dict(os.environ, TV_UPGRADE_ROLE="arbitrary"), self.assertRaises(ValueError):
+                transfer_fixture()
+            for mode in ("runtime", "calibrate", "search-route", "new-entry-route", "passive-trace", "upgrade"):
+                for plan in ("standard", "right-only", "top-endpoints"):
+                    if (mode, plan) == ("upgrade", "standard"):
+                        continue
+                    with self.subTest(mode=mode, plan=plan), patch.dict(os.environ,
+                            TV_MODE=mode, TV_CALIBRATION_PLAN=plan, TV_UPGRADE_ROLE="baseline"):
+                        with self.assertRaises(ValueError):
+                            selected()
+                        with self.assertRaises(ValueError):
+                            transfer_fixture()
+            del os.environ["TV_CALIBRATION_PLAN"]
+            with self.assertRaises(ValueError):
+                selected()
+
+    def test_u24_without_a_reviewed_candidate_blocks_both_transfers(self):
+        profile = {"TV_FIXTURE": "U24", "TV_MODE": "upgrade", "TV_CALIBRATION_PLAN": "standard"}
+        with patch("fixtures.U24_SIGNED_IDENTITY", None), patch.dict(os.environ, profile, clear=True):
+            with self.assertRaisesRegex(ValueError, "not been pinned"):
+                selected()
+            for role in ("baseline", "upgrade"):
+                with patch.dict(os.environ, TV_UPGRADE_ROLE=role), self.assertRaisesRegex(ValueError, "not been pinned"):
+                    transfer_fixture()
+
+    def test_u24_identity_rejects_truncated_hashes_and_the_old_package(self):
+        profile = {"TV_FIXTURE": "U24", "TV_MODE": "upgrade", "TV_CALIBRATION_PLAN": "standard"}
+        for identity in ((0, "a" * 64, "b" * 40), (1, "a" * 63, "b" * 40),
+                         (1, "a" * 64, "b" * 39), (1, U23_UPGRADE_FIXTURES["upgrade"].sha256, "b" * 40)):
+            with self.subTest(identity=identity), patch("fixtures.U24_SIGNED_IDENTITY", identity), \
+                    patch.dict(os.environ, profile, clear=True), self.assertRaisesRegex(ValueError, "invalid U24"):
+                selected()
+
     def test_u23_calibration_only_uses_reviewed_top_endpoint_plan(self):
         with patch.dict(os.environ, {"TV_FIXTURE": "U23", "TV_MODE": "calibrate", "TV_CALIBRATION_PLAN": "top-endpoints"}):
             self.assertIs(selected(), U23_UPGRADE_FIXTURES["upgrade"])
