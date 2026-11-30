@@ -1,2 +1,2 @@
-upgrade=U22-U23
-Run the verified read-only-pinned U23 upgrade once; the fixture and signature are already verified.
+calibrate-top=U23
+Run the guarded top-endpoints calibration with the same verified U23 fixture.
