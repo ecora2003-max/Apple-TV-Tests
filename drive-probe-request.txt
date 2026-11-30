@@ -1,2 +1,2 @@
-calibrate-top=U23
-Run the guarded top-endpoints calibration with the same verified U23 fixture.
+observe-focus=U23
+Read passive native focus subtype from the exact verified U23 fixture; no input.
