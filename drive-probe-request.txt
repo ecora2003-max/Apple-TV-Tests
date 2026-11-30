@@ -1,2 +1,2 @@
-calibrate=U21
-Request: compare the signed U21 focus candidate against the U19 Google TV calibration.
+calibrate-right=U19
+Request: one guarded Right on the signed U19 initial focus with private rendered-frame analysis.
