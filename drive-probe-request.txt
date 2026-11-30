@@ -1,2 +1,2 @@
-calibrate-right=U21
-Request: compare the same fresh guarded Right and rendered-frame analysis on U21 after the U19 slot.
+calibrate-top=U21
+Request: one Right only from verified wide-top focus, with private endpoint screens and continued video.
