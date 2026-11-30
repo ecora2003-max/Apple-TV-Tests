@@ -1,21 +1,67 @@
-name: Drive to GitHub transfer probe
+name: W17 Android TV runtime
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
   id-token: write
+
+concurrency:
+  group: private-apple-tv-runtime
+  cancel-in-progress: false
+
 jobs:
   probe:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
-      - name: Checkout trusted workflow
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Checkout trusted test workflow
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+
+      - name: Checkout reviewed W17 harness
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ecora2003-max/Apple
+          ref: 93cd61cf42c8bd8876a6a1a53b473d2b9b13af40
+          path: source
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;35.0.0'
+
+      - name: Prepare isolated KVM and Google TV API 34
+        env:
+          TV_IMAGE: 'system-images;android-34;google-tv;x86'
+        run: |
+          set -euo pipefail
+          umask 077
+          install -d -m 0700 "$RUNNER_TEMP/w17-private"
+          test "$(git -C source rev-parse HEAD)" = 93cd61cf42c8bd8876a6a1a53b473d2b9b13af40
+          test -c /dev/kvm
+          sudo chown "$(id -u)" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpulse0 libnss3 libx11-6 libx11-xcb1 libxcb1 libxkbcommon0 libgl1 libegl1 ffmpeg python3-numpy
+          sdkmanager --install 'platform-tools' 'emulator' 'platforms;android-34' 'build-tools;35.0.0' 'ndk;27.3.13750724' "$TV_IMAGE"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          printf 'no\n' | avdmanager create avd --name apple-tv-private --package "$TV_IMAGE" --device tv_1080p
+          source/tools/android_tv_probe/build.sh "$RUNNER_TEMP/w17-private/arm-probe.apk"
+
       - name: Obtain short-lived read-only Drive token
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
           project_id: apple-tv-testing
           workload_identity_provider: projects/661080022594/locations/global/workloadIdentityPools/github-actions/providers/github
@@ -25,28 +71,20 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/drive.readonly
           create_credentials_file: false
           export_environment_variables: false
-      - name: Verify authenticated synthetic file transfer
-        shell: bash
+
+      - name: Retrieve exactly one W17 fixture
         env:
           DRIVE_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: python3 -B tools/fixture.py fetch "$RUNNER_TEMP/w17-private/fixture.apk"
+
+      - name: Verify W17 bytes, signer, package, Leanback and ELF ABI
+        run: python3 -B tools/fixture.py verify "$RUNNER_TEMP/w17-private/fixture.apk"
+
+      - name: Run exclusive Android TV checks
         run: |
-          set -euo pipefail
           umask 077
-          probe="$(mktemp)"
-          trap 'rm -f "$probe"' EXIT
-          curl --fail --silent --show-error --retry 2 --connect-timeout 15 --max-time 60 \
-            --header "Authorization: Bearer $DRIVE_TOKEN" \
-            --output "$probe" \
-            'https://www.googleapis.com/drive/v3/files/15d3e-IUAJWSN5Bb8pIpY639EKnuPzvoH?alt=media'
-          printf '%s  %s\n' 'b7681766ebf556a23227bceef7f06ad6199cd2868944b21b9401b1bad697f0ea' "$probe" | sha256sum --check --status
-          test "$(wc -c < "$probe")" = 50
-          echo 'PASS: authenticated Drive download; SHA-256 and byte size match.'
-      - name: Inspect KVM device availability
-        shell: bash
-        run: |
-          if [[ -c /dev/kvm ]]; then
-            echo 'KVM device present (emulator execution is a separate test).'
-          else
-            echo 'KVM device is absent.'
-            exit 1
-          fi
+          python3 -B tools/runtime.py "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/w17-private"
+
+      - name: Clear runner-local private evidence
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/w17-private" "$HOME/.android/avd/apple-tv-private.avd" "$HOME/.android/avd/apple-tv-private.ini"

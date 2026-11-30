@@ -1,1 +1,1 @@
-Request: initial authenticated synthetic file transfer test
+Request: install and launch the signed W17 fixture on Google TV API 34, pinned source 93cd61c.
