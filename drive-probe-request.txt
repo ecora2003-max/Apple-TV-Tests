@@ -1,2 +1,2 @@
-calibrate=U19
-Request: one real signed U19 focus and short direction calibration on Google TV API 34.
+calibrate=U21
+Request: compare the signed U21 focus candidate against the U19 Google TV calibration.
