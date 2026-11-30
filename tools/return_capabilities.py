@@ -5,12 +5,14 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
+DRIVES = "https://www.googleapis.com/drive/v3/drives"
 STORAGE = "https://storage.googleapis.com/storage/v1/b"
 PAYLOAD = b"Apple TV private return capability probe. Synthetic bytes only.\n"
 NAME = "Apple TV synthetic capability probe.txt"
@@ -19,6 +21,9 @@ KNOWN_REASONS = {
     "accessNotConfigured", "forbidden", "insufficientPermissions", "notFound",
     "storageQuotaExceeded", "PERMISSION_DENIED", "SERVICE_DISABLED",
 }
+FILE_CAPABILITIES = (
+    "canEdit", "canModifyContent", "canRename", "canShare", "canAddChildren", "canTrash", "canDelete",
+)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -87,6 +92,54 @@ def storage_probe():
           f"public_access_prevention_enforced={enforced} more={int(bool(listing.get('nextPageToken')))}")
 
 
+def list_pages(url, result_key, params):
+    query = dict(params, pageSize=100)
+    seen = set()
+    for _ in range(20):
+        page = json.loads(request(url + "?" + urlencode(query)))
+        if page.get("incompleteSearch", False):
+            raise ValueError("incomplete provider listing")
+        yield from page.get(result_key, [])
+        token = page.get("nextPageToken")
+        if not token:
+            return
+        if token in seen:
+            raise ValueError("repeated page token")
+        seen.add(token)
+        query["pageToken"] = token
+    raise ValueError("inventory exceeded page budget")
+
+
+def drive_inventory():
+    counts = Counter()
+    file_fields = "driveId,ownedByMe,capabilities(" + ",".join(FILE_CAPABILITIES) + ")"
+    for entry in list_pages(DRIVE, "files", {
+        "corpora": "allDrives", "includeItemsFromAllDrives": "true", "supportsAllDrives": "true",
+        "spaces": "drive", "q": "trashed = false",
+        "fields": f"nextPageToken,incompleteSearch,files({file_fields})",
+    }):
+        counts["files"] += 1
+        counts["owned"] += entry.get("ownedByMe") is True
+        counts["shared_drive_files"] += bool(entry.get("driveId"))
+        capabilities = entry.get("capabilities", {})
+        for capability in FILE_CAPABILITIES:
+            counts[capability] += capabilities.get(capability) is True
+            counts["unreported"] += type(capabilities.get(capability)) is not bool
+
+    for drive in list_pages(DRIVES, "drives", {
+        "fields": "nextPageToken,drives(capabilities(canAddChildren,canManageMembers,canShare))",
+    }):
+        counts["shared_drives"] += 1
+        capabilities = drive.get("capabilities", {})
+        for capability in ("canAddChildren", "canManageMembers", "canShare"):
+            counts["drive_" + capability] += capabilities.get(capability) is True
+            counts["unreported"] += type(capabilities.get(capability)) is not bool
+
+    keys = ("files", "owned", "shared_drive_files", *FILE_CAPABILITIES, "shared_drives",
+            "drive_canAddChildren", "drive_canManageMembers", "drive_canShare", "unreported")
+    print("PASS read-only Drive capabilities " + " ".join(f"{key}={counts[key]}" for key in keys))
+
+
 def report_denial(operation, error):
     try:
         detail = json.loads(error.read(65536))["error"]
@@ -101,7 +154,7 @@ def report_denial(operation, error):
 
 if __name__ == "__main__":
     try:
-        {"drive": drive_probe, "storage": storage_probe}[sys.argv[1]]()
+        {"drive": drive_probe, "storage": storage_probe, "drive-inventory": drive_inventory}[sys.argv[1]]()
     except HTTPError as error:
         report_denial("synthetic probe", error)
         sys.exit(1)

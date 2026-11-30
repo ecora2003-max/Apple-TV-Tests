@@ -24,6 +24,7 @@ jobs:
           case "$first_line" in
             "Request: synthetic return slot only") mode=synthetic-return ;;
             "Request: synthetic return capabilities only") mode=synthetic-capabilities ;;
+            "Request: synthetic read-only Drive access inventory") mode=synthetic-inventory ;;
             "fixture=W18") fixture=W18 ;;
             "fixture=W19") fixture=W19 ;;
             "calibrate=W19") mode=calibrate; fixture=W19 ;;

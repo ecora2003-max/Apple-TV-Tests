@@ -26,6 +26,7 @@ on:
           - upgrade
           - synthetic-return
           - synthetic-capabilities
+          - synthetic-inventory
       direction_plan:
         description: Fixed D-pad sequence for visual calibration
         type: choice
@@ -209,7 +210,7 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/w17-slot"
 
   synthetic-capabilities:
-    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && inputs.mode == 'synthetic-capabilities'
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && (inputs.mode == 'synthetic-capabilities' || inputs.mode == 'synthetic-inventory')
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
@@ -218,6 +219,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Obtain narrow short-lived Drive token
+        if: inputs.mode == 'synthetic-capabilities'
         id: drive
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
@@ -230,10 +232,12 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
       - name: Probe synthetic Drive create in service-account storage
+        if: inputs.mode == 'synthetic-capabilities'
         env:
           PROBE_TOKEN: ${{ steps.drive.outputs.access_token }}
         run: python3 -B tools/return_capabilities.py drive
       - name: Obtain short-lived read-only Cloud token
+        if: inputs.mode == 'synthetic-capabilities'
         id: storage
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
@@ -246,6 +250,25 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
       - name: Probe existing Cloud Storage bucket discovery
+        if: inputs.mode == 'synthetic-capabilities'
         env:
           PROBE_TOKEN: ${{ steps.storage.outputs.access_token }}
         run: python3 -B tools/return_capabilities.py storage
+      - name: Obtain short-lived read-only Drive token
+        if: inputs.mode == 'synthetic-inventory'
+        id: inventory
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: apple-tv-testing
+          workload_identity_provider: projects/661080022594/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: github-drive-runner@apple-tv-testing.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Count existing effective Drive access without reading any files
+        if: inputs.mode == 'synthetic-inventory'
+        env:
+          PROBE_TOKEN: ${{ steps.inventory.outputs.access_token }}
+        run: python3 -B tools/return_capabilities.py drive-inventory
