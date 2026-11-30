@@ -1,2 +1,2 @@
-new-entry=U22
-Diagnostic rerun: distinguish passive entry readiness observation; guards unchanged.
+upgrade=U22-U23
+Run the verified read-only-pinned U23 upgrade once; the fixture and signature are already verified.
