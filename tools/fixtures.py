@@ -46,9 +46,18 @@ DIAGNOSTIC_FIXTURE = Fixture("U21-DIAG", "Apple Music TV U21-Diagnose.apk", 94_4
                              "269df3f915453bcc0ab9fc7d616ef39346905cb6fa0c08079b0ac038cb766357",
                              "591c01d5b77108d7b1fd1a500a2f2e08a4614354", "1623", "7.0.0")
 
+U22_UPGRADE_FIXTURES = {
+    "baseline": CALIBRATION_FIXTURES["U21"],
+    "upgrade": Fixture("U22", "Apple Music TV U22.apk", 94_445_857,
+                       "883cf19a5a4178205fbbfd68b30d59a79aea5da0d1069023fd3429c05b2124ea",
+                       "dfefa4b19ab703d457d38efb0574eaec14a81d27", "1624", "7.0.0"),
+}
+
 
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
+    if os.environ.get("TV_MODE") == "upgrade" and key == "U22":
+        return U22_UPGRADE_FIXTURES["upgrade"]
     if os.environ.get("TV_MODE") in ("passive-trace", "search-route") and key == DIAGNOSTIC_FIXTURE.label:
         return DIAGNOSTIC_FIXTURE
     if os.environ.get("TV_MODE") == "calibrate" and key in CALIBRATION_FIXTURES:
@@ -63,7 +72,10 @@ def transfer_fixture():
     role = os.environ.get("TV_UPGRADE_ROLE")
     if role is None:
         return selected()
-    if os.environ.get("TV_FIXTURE") != "W19" or role not in UPGRADE_FIXTURES:
+    key = os.environ.get("TV_FIXTURE")
+    if key == "U22" and os.environ.get("TV_MODE") == "upgrade" and role in U22_UPGRADE_FIXTURES:
+        return U22_UPGRADE_FIXTURES[role]
+    if key != "W19" or role not in UPGRADE_FIXTURES:
         raise ValueError("unsupported upgrade role")
     return UPGRADE_FIXTURES[role]
 

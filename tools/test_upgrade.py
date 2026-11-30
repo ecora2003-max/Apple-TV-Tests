@@ -45,6 +45,17 @@ class UpgradeTests(unittest.TestCase):
             with self.subTest(user=user), self.assertRaises(ValueError):
                 upgrade.package_state(data, listing, user, "+0000")
 
+    def test_u22_profile_checks_exact_version_progression(self):
+        state = upgrade.package_state(DUMP, LISTED, "0", "+0000")
+        baseline = replace(state, code=1623)
+        updated = replace(baseline, code=1624, last=baseline.last.replace(second=8))
+        pair = upgrade.U22_UPGRADE_FIXTURES
+        expected = upgrade.change_checks(baseline, updated, pair["baseline"], pair["upgrade"])
+        self.assertTrue(all(expected.values()))
+        self.assertTrue(expected["version_step_1623_to_1624"])
+        unexpected = upgrade.change_checks(state, updated, pair["baseline"], pair["upgrade"])
+        self.assertFalse(unexpected["version_step_1623_to_1624"])
+
     def test_crash_scope_excludes_prior_events_other_apps_and_normal_kill(self):
         lines = [
             "1000.100 46 47 I am_crash: [0,721,com.apple.android.music,1,Error]",

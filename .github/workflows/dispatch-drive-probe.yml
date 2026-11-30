@@ -37,6 +37,7 @@ jobs:
             "diagnose-top=U21") mode=passive-trace; fixture=U21-DIAG ;;
             "search-route=U21") mode=search-route; fixture=U21-DIAG ;;
             "upgrade=TV7-U19") mode=upgrade; fixture=W19 ;;
+            "upgrade=U21-U22") mode=upgrade; fixture=U22 ;;
             "fixture=W17"|"Request: "*) ;;
             *) echo "Unrecognized test request"; exit 1 ;;
           esac

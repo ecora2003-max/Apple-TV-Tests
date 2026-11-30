@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 import crash_summary
 import fixture
-from fixtures import CALIBRATION_FIXTURES, FIXTURES, UPGRADE_FIXTURES, Fixture, selected, transfer_fixture
+from fixtures import (CALIBRATION_FIXTURES, FIXTURES, U22_UPGRADE_FIXTURES, UPGRADE_FIXTURES, Fixture,
+                      selected, transfer_fixture)
 
 
 class FixtureIdentityTests(unittest.TestCase):
@@ -22,6 +23,15 @@ class FixtureIdentityTests(unittest.TestCase):
             with self.subTest(wave=wave, role=role), patch.dict(os.environ, {"TV_FIXTURE": wave, "TV_UPGRADE_ROLE": role}):
                 with self.assertRaises(ValueError):
                     transfer_fixture()
+
+    def test_u22_upgrade_selects_only_the_pinned_u21_u22_pair(self):
+        with patch.dict(os.environ, {"TV_FIXTURE": "U22", "TV_MODE": "upgrade", "TV_UPGRADE_ROLE": "baseline"}):
+            self.assertIs(transfer_fixture(), CALIBRATION_FIXTURES["U21"])
+            self.assertIs(selected(), U22_UPGRADE_FIXTURES["upgrade"])
+            self.assertEqual(selected().version_code, "1624")
+        with patch.dict(os.environ, {"TV_FIXTURE": "U22", "TV_MODE": "runtime", "TV_UPGRADE_ROLE": "baseline"}):
+            with self.assertRaises(ValueError):
+                transfer_fixture()
 
     def test_selectors_are_fixed_and_w18_w19_differ_despite_same_size(self):
         with patch.dict(os.environ, {"TV_FIXTURE": "W19"}):

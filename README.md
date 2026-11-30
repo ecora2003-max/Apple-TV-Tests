@@ -53,6 +53,8 @@ Der [TV.7→U19-Lauf](https://github.com/ecora2003-max/Apple-TV-Tests/actions/ru
 
 Auf der aktuellen U19-Oberfläche erkannte das nachgeschaltete passive Survey genau einen aktivierten, fokussierbaren, nicht klickbaren Knoten aus der Gruppe SeekBar/RatingBar mit `ACTION_SET_PROGRESS`. Sein Bezug zum aktuellen Eingabefokus blieb unbekannt. Der Beobachter löste keine Bedienaktion aus. Diese Einzelbeobachtung betrifft U19 nach dem Update.
 
+`upgrade=U21-U22` prüft denselben Paketmanager-Vertrag separat an den signierten Testkandidaten U21/1623 und U22/1624. Der Lauf verifiziert beide installierten Dateien sowie Benutzer, UID, Installationszeiten und CE-Inode, soweit der Paketmanager ihn meldet. Er startet jede Version einmal und sendet keine Taste.
+
 ## Visuelle Richtungsprüfung
 
 Der gesonderte Modus `calibrate` lädt genau eine signierte und gepinnte W19-, U19- oder U21-APK. Der Dispatcher akzeptiert `calibrate=W19`, `calibrate=U19` und `calibrate=U21`. Auf einer frisch gestarteten App prüft der Modus höchstens vier kurze Richtungen in der Reihenfolge Down, Up, Right, Left. Vor jeder Taste müssen dasselbe aktive Android-Appfenster und ein dreimal eindeutig bestätigter gewöhnlicher Eingabefokus vorliegen. Aktive Regler und ähnliche Widgets sperren die Taste, wenn sie im fokussierten Zweig liegen. Ein davon unabhängiger Regler ist kein Eingabeempfänger. Bei Texteingabe, Web-Inhalten und unklarem Fenster endet die Richtungsprüfung. Das Protokoll sendet ausschließlich Richtungstasten.

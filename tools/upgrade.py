@@ -1,4 +1,4 @@
-"""Verify the TV.7 -> U19 package replacement in one fresh, locked emulator."""
+"""Verify one pinned package replacement in a fresh, locked emulator."""
 
 import argparse
 from dataclasses import dataclass
@@ -14,7 +14,7 @@ import time
 from types import SimpleNamespace
 
 from crash_summary import ENTRY, EVENT, PROCESS, app_kind
-from fixtures import FIXTURES, UPGRADE_FIXTURES
+from fixtures import FIXTURES, U22_UPGRADE_FIXTURES, UPGRADE_FIXTURES
 from runtime import SERIAL, has_kvm_vm
 from w17_safe_visual import app_window
 
@@ -113,14 +113,15 @@ def replacement(tv, path):
     return response.returncode == 0 and response.stdout.strip().splitlines()[-1:] == [b"Success"]
 
 
-def change_checks(before, after):
+def change_checks(before, after, baseline=BASELINE, upgrade=UPGRADE):
     inode_same = None
     if before.inode is not None and after.inode is not None:
         inode_same = before.inode == after.inode
     return {"same_android_user": before.user == after.user, "same_uid": before.uid == after.uid,
             "same_first_install_time": before.first == after.first, "same_timezone": before.timezone == after.timezone,
             "update_time_advanced": before.last < after.last, "ce_data_inode_same": inode_same,
-            "version_step_1621_to_1622": (before.code, after.code) == (int(BASELINE.version_code), int(UPGRADE.version_code))}
+            f"version_step_{baseline.version_code}_to_{upgrade.version_code}":
+                (before.code, after.code) == (int(baseline.version_code), int(upgrade.version_code))}
 
 
 def crash_window(text, start_ms):
@@ -194,16 +195,17 @@ def passive_inventory(tv, private, report):
         return
 
 
-def device_run(harness, private, out, report):
+def device_run(harness, private, out, report, pair=UPGRADE_FIXTURES):
     args = SimpleNamespace(avd="apple-tv-private", serial=SERIAL, boot_timeout=360,
                            probe_apk=private / "arm-probe.apk", adb=harness.sdk_binary("platform-tools/adb", "adb"),
                            emulator=harness.sdk_binary("emulator/emulator", "emulator"),
                            aapt=harness.sdk_binary("build-tools/35.0.0/aapt", "aapt"))
     device = {"app_launch": "not-run"}
     tv = harness.Tv(args, out, device)
+    baseline, upgrade = pair["baseline"], pair["upgrade"]
     old, new = private / "baseline.apk", private / "upgrade.apk"
-    old_activity = input_component(harness, tv, old, BASELINE)
-    new_activity = input_component(harness, tv, new, UPGRADE)
+    old_activity = input_component(harness, tv, old, baseline)
+    new_activity = input_component(harness, tv, new, upgrade)
     with harness.exclusive(SERIAL):
         try:
             report["stage"] = "boot"
@@ -216,34 +218,34 @@ def device_run(harness, private, out, report):
             report["stage"] = "baseline-install"
             tv.install(old, PACKAGE)
             report["baseline_fresh_install"] = True
-            user = tv.require_installed_fixture(PACKAGE, BASELINE.sha256)
+            user = tv.require_installed_fixture(PACKAGE, baseline.sha256)
             report["baseline_installed_digest"] = True
             report["stage"] = "baseline-state"
             before = snapshot(tv, user)
-            require(before.code == int(BASELINE.version_code))
+            require(before.code == int(baseline.version_code))
             report["baseline_package_state"] = True
             report["baseline_launch_ok"] = launch(harness, tv, old_activity, user, "baseline", report["baseline_launch"])
             # Separate whole-second PM wall-clock timestamps. Recheck the exact starting bytes.
             time.sleep(2.1)
-            tv.require_installed_fixture(PACKAGE, BASELINE.sha256, previous_user=user)
+            tv.require_installed_fixture(PACKAGE, baseline.sha256, previous_user=user)
             report["stage"] = "replacement"
             report["replacement_accepted"] = replacement(tv, new)
             if not report["replacement_accepted"]:
-                tv.require_installed_fixture(PACKAGE, BASELINE.sha256, previous_user=user)
+                tv.require_installed_fixture(PACKAGE, baseline.sha256, previous_user=user)
                 report["rejected_update_left_baseline"] = snapshot(tv, user) == before
                 return
             report["stage"] = "upgrade-state"
-            current_user = tv.require_installed_fixture(PACKAGE, UPGRADE.sha256, previous_user=user)
+            current_user = tv.require_installed_fixture(PACKAGE, upgrade.sha256, previous_user=user)
             report["upgrade_installed_digest"] = True
             after = snapshot(tv, current_user)
-            changes = change_checks(before, after)
+            changes = change_checks(before, after, baseline, upgrade)
             report.update(changes)
             report["pm_update_verified"] = all(value is not False for value in changes.values())
             report["stage"] = "upgrade-launch"
             report["upgrade_launch_ok"] = launch(harness, tv, new_activity, current_user, "upgrade", report["upgrade_launch"])
             report["stage"] = "complete"
             report["ok"] = report["pm_update_verified"] and report["baseline_launch_ok"] and report["upgrade_launch_ok"]
-            if report["pm_update_verified"] and report["upgrade_launch_ok"]:
+            if pair is UPGRADE_FIXTURES and report["pm_update_verified"] and report["upgrade_launch_ok"]:
                 passive_inventory(tv, private, report)
         finally:
             # This Tv owns only the disposable emulator; avoid the harness shared-device uninstall path.
@@ -268,13 +270,18 @@ def main():
                 and not private.is_relative_to(Path(__file__).resolve().parents[1]))
         commit = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True,
                                 check=True, timeout=5).stdout.decode().strip()
-        require(commit == FIXTURES["W19"].source)
+        selector = os.environ.get("TV_FIXTURE", "W19")
+        require(selector in ("W19", "U22"))
+        pair = U22_UPGRADE_FIXTURES if selector == "U22" else UPGRADE_FIXTURES
+        expected_source = pair["upgrade"].source if selector == "U22" else FIXTURES["W19"].source
+        require(commit == expected_source)
+        report["fixture_pair"] = pair["baseline"].label + "-" + pair["upgrade"].label
         sys.path.insert(0, str(source / "tools"))
         import test_android_tv as harness
 
         out = private / "upgrade-evidence"
         out.mkdir(mode=0o700)
-        device_run(harness, private, out, report)
+        device_run(harness, private, out, report, pair)
     except StateReadError as error:
         report["pm_field_error"] = error.field
     except Exception:

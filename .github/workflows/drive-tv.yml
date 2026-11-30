@@ -14,6 +14,7 @@ on:
           - U19
           - U21
           - U21-DIAG
+          - U22
       mode:
         description: Runtime, in-place upgrade or disposable synthetic transfer test
         type: choice
@@ -46,7 +47,7 @@ concurrency:
 
 jobs:
   probe:
-    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && (inputs.direction_plan != 'top-endpoints' || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21'))) && ((inputs.mode == 'runtime' && (inputs.fixture == 'W17' || inputs.fixture == 'W18' || inputs.fixture == 'W19')) || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'W19')) || (inputs.mode == 'upgrade' && inputs.fixture == 'W19') || ((inputs.mode == 'passive-trace' || inputs.mode == 'search-route') && inputs.fixture == 'U21-DIAG' && inputs.direction_plan == 'standard'))
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && (inputs.direction_plan != 'top-endpoints' || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21'))) && ((inputs.mode == 'runtime' && (inputs.fixture == 'W17' || inputs.fixture == 'W18' || inputs.fixture == 'W19')) || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'W19')) || (inputs.mode == 'upgrade' && (inputs.fixture == 'W19' || (inputs.fixture == 'U22' && inputs.direction_plan == 'standard'))) || ((inputs.mode == 'passive-trace' || inputs.mode == 'search-route') && inputs.fixture == 'U21-DIAG' && inputs.direction_plan == 'standard'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -137,7 +138,7 @@ jobs:
         if: inputs.mode == 'runtime' || inputs.mode == 'calibrate' || inputs.mode == 'passive-trace' || inputs.mode == 'search-route'
         run: python3 -B tools/fixture.py verify "$RUNNER_TEMP/w17-private/fixture.apk"
 
-      - name: Fetch and verify the pinned TV.7 and U19 package pair
+      - name: Fetch and verify both pinned upgrade packages
         if: inputs.mode == 'upgrade'
         env:
           DRIVE_TOKEN: ${{ steps.auth.outputs.access_token }}
@@ -148,7 +149,7 @@ jobs:
             TV_UPGRADE_ROLE="$role" python3 -B tools/fixture.py verify "$RUNNER_TEMP/w17-private/$role.apk"
           done
 
-      - name: Exercise the TV.7 to U19 in-place update
+      - name: Exercise the pinned in-place update
         if: inputs.mode == 'upgrade'
         run: |
           umask 077

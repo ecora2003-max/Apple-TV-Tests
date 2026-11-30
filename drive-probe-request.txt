@@ -1,1 +1,1 @@
-Request: synthetic read-only Drive access inventory
+upgrade=U21-U22
