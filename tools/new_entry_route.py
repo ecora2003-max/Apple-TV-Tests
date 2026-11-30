@@ -13,11 +13,18 @@ from search_route import (MAX_TRACE_BYTES, ORDINALS, ROUTE_LIMITS, actual_app, c
 ENTRY_TAG = "TVNewEntryTrace"
 ENTRY_LINE = re.compile(r"event=NEW_ENTRY state=(READY|ABSENT|FOCUSED) kind=(NONE|HEADING|CARD)")
 ENTRY_KINDS = {"HEADING": 1, "CARD": 2}
+# Last prepare_entry observation: 0 means not sampled. NO_EVENT means the parser
+# found no matching in-window line. The trace contents stay local.
+ENTRY_OBSERVATIONS = {
+    "NO_EVENT": 1, "REJECTED": 2, "UNAVAILABLE": 3, "STALE": 4,
+    "ABSENT": 5, "FOCUSED": 6, "READY": 7,
+}
 NEW_LIMITS = {
     **ROUTE_LIMITS,
     "new_entry_route": 1,
     "route_stop": 15,
     "route_new_fragment": 1,
+    "route_entry_observation": max(ENTRY_OBSERVATIONS.values()),
     "route_entry_ready_kind": len(ENTRY_KINDS),
     "route_entry_focused_kind": len(ENTRY_KINDS),
     "route_entry_down": 1,
@@ -28,9 +35,9 @@ NEW_LIMITS = {
 # 14: No matching handled DOWN and FOCUSED entry. 15: post Capture/focus unavailable.
 
 
-def parse_entry_trace(raw, pid, start_ms, now_ms):
+def parse_entry_observation(raw, pid, start_ms, now_ms):
     if len(raw) > MAX_TRACE_BYTES or not start_ms <= now_ms <= start_ms + 130_000:
-        return None
+        return "REJECTED", None
     last, count = None, 0
     for line in raw.decode("ascii", "replace").splitlines():
         match = ENTRY.match(line)
@@ -44,41 +51,50 @@ def parse_entry_trace(raw, pid, start_ms, now_ms):
             continue
         event = ENTRY_LINE.fullmatch(message)
         if stamp > now_ms or count == MAX_EVENTS or event is None or (last and stamp < last[2]):
-            return None
+            return "REJECTED", None
         state, kind = event.groups()
         if (state == "ABSENT") != (kind == "NONE"):
-            return None
+            return "REJECTED", None
         # The app emits ABSENT before changing the identity of its registered entry.
         if last and last[0] != "ABSENT" and state != "ABSENT" and kind != last[1]:
-            return None
+            return "REJECTED", None
         count += 1
         last = state, kind, stamp, count
-    return last
+    if last is None:
+        return "NO_EVENT", None
+    if last[2] < now_ms - 45_000:
+        return "STALE", None
+    return last[0], last
 
 
-def entry_snapshot(tv, context):
+def entry_observation(tv, context):
     pid, start = context
     if actual_app(tv) != pid:
-        return None
+        return "UNAVAILABLE", None
     utc = tv.shell("date", "+%s%N", timeout=4)
     if re.fullmatch(r"[0-9]{19}", utc) is None:
-        return None
+        return "UNAVAILABLE", None
     log = tv.adb("logcat", "-d", "-v", "epoch", "--pid=" + str(pid), "-s",
                  ENTRY_TAG + ":I", "*:S", timeout=4, check=False)
     if log.returncode:
-        return None
+        return "UNAVAILABLE", None
     now_ms = int(utc) // 1_000_000
-    entry = parse_entry_trace(log.stdout, pid, start, now_ms)
-    return entry if entry and entry[2] >= now_ms - 45_000 else None
+    return parse_entry_observation(log.stdout, pid, start, now_ms)
+
+
+def entry_snapshot(tv, context):
+    return entry_observation(tv, context)[1]
 
 
 def prepare_entry(tv, runner, active, report, context):
+    report["route_entry_observation"] = 0
     if not active() or not runner.app_window(tv):
         return None
     native_scope = {"live_calibration": 1, "wide_top_marker": 0}
     runner.fragment_inventory(tv, native_scope)
     report["route_new_fragment"] = native_scope.get("new_fragment_seen", 0)
-    entry = entry_snapshot(tv, context)
+    observation, entry = entry_observation(tv, context)
+    report["route_entry_observation"] = ENTRY_OBSERVATIONS[observation]
     if not report["route_new_fragment"] or entry is None or entry[0] != "READY":
         return None
     report["route_entry_ready_kind"] = ENTRY_KINDS[entry[1]]

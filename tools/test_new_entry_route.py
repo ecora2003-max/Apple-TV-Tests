@@ -28,10 +28,44 @@ def down():
 class NewEntryTest(unittest.TestCase):
     def test_trace_summarizes_only_exact_cold_process_and_rejects_replacement_without_absent(self):
         raw = line(1, 88, "READY", "CARD") + line(2, 89, "FOCUSED", "HEADING")
-        self.assertEqual(route.parse_entry_trace(raw, *CONTEXT, 100005), READY)
-        self.assertEqual(route.parse_entry_trace(raw + line(2, 88, "FOCUSED", "CARD"), *CONTEXT, 100005), FOCUSED)
-        self.assertIsNone(route.parse_entry_trace(raw + line(2, 88, "FOCUSED", "HEADING"), *CONTEXT, 100005))
-        self.assertIsNone(route.parse_entry_trace(raw + line(2, 88, "ABSENT", "CARD"), *CONTEXT, 100005))
+        self.assertEqual(route.parse_entry_observation(raw, *CONTEXT, 100005), ("READY", READY))
+        self.assertEqual(route.parse_entry_observation(raw + line(2, 88, "FOCUSED", "CARD"), *CONTEXT, 100005), ("FOCUSED", FOCUSED))
+        self.assertEqual(route.parse_entry_observation(raw + line(2, 88, "FOCUSED", "HEADING"), *CONTEXT, 100005), ("REJECTED", None))
+        self.assertEqual(route.parse_entry_observation(raw + line(2, 88, "ABSENT", "CARD"), *CONTEXT, 100005), ("REJECTED", None))
+
+    def test_passive_categories_separate_unobserved_stale_and_invalid_trace(self):
+        cases = (
+            (b"", 100005, "NO_EVENT"),
+            (line(1, 89, "READY", "CARD"), 100005, "NO_EVENT"),
+            (line(1, 88, "READY", "CARD"), 145002, "STALE"),
+            (line(1, 88, "READY", "CARD"), 100000, "REJECTED"),
+            (line(1, 88, "ABSENT", "NONE"), 100005, "ABSENT"),
+        )
+        for data, now, expected in cases:
+            with self.subTest(expected=expected):
+                observed, ticket = route.parse_entry_observation(data, *CONTEXT, now)
+                self.assertEqual(observed, expected)
+                self.assertEqual(ticket is not None, expected == "ABSENT")
+
+    def test_observation_uses_only_fixed_categories_and_keeps_ready_guard(self):
+        def mark_fragment(tv, scope):
+            scope["new_fragment_seen"] = 1
+
+        runner = SimpleNamespace(app_window=lambda tv: True, fragment_inventory=mark_fragment)
+        valid_events = {"READY": READY, "FOCUSED": FOCUSED, "ABSENT": ("ABSENT", "NONE", 100001, 1)}
+        for name in route.ENTRY_OBSERVATIONS:
+            sample = valid_events.get(name)
+            report = {}
+            with self.subTest(name=name), patch.object(route, "entry_observation", return_value=(name, sample)):
+                accepted = route.prepare_entry(None, runner, lambda: True, report, CONTEXT)
+                self.assertEqual(report["route_entry_observation"], route.ENTRY_OBSERVATIONS[name])
+                self.assertEqual(accepted, READY if name == "READY" else None)
+
+    def test_changed_process_does_not_read_trace(self):
+        tv = Mock()
+        with patch.object(route, "actual_app", return_value=89):
+            self.assertEqual(route.entry_observation(tv, CONTEXT), ("UNAVAILABLE", None))
+        tv.adb.assert_not_called()
 
     def test_expected_top_dpad_down_edge_must_be_consumed(self):
         self.assertTrue(route.compatible_down([down()], TOP_NEW))

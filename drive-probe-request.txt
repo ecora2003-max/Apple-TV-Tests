@@ -1,1 +1,2 @@
 new-entry=U22
+Diagnostic rerun: distinguish passive entry readiness observation; guards unchanged.
