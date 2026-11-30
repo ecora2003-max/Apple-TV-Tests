@@ -14,6 +14,7 @@ import signal
 import sys
 import tempfile
 import time
+import zlib
 from types import SimpleNamespace
 
 from fixtures import selected
@@ -89,6 +90,7 @@ CALIBRATION_LIMITS = {
     **{direction + "_" + metric: limit for direction in CALIBRATION_KEYS
        for metric, limit in METRIC_LIMITS.items()},
     "right_pre_screens": 2, "right_post_screens": 2, "right_capture_valid": 1,
+    "right_pre_capture_exit": 7, "right_post_capture_exit": 7,
     "right_screens_changed": 1, "right_screen_comparable": 1, "right_screen_focus_delta": 255,
     "right_screen_outside_delta": 255, "right_screen_focus_signal": 1,
     "right_screen_target_scale": 1140, "right_screen_source_scale": 1140,
@@ -342,7 +344,8 @@ def packets(raw, calibration=False):
         limits.update(source_region=(0, 11), target_region=(0, 11), hidden_samples=(0, 2),
                       extended_conflicts=(0, 7), extended_hidden=(0, 7),
                       source_conflicts=(0, 6), refresh_conflicts=(0, 6),
-                      capture_ns=(1, 2**63 - 1), capture_closed_ns=(1, 2**63 - 1))
+                      capture_ns=(1, 2**63 - 1), capture_deadline_ns=(1, 2**63 - 1),
+                      capture_closed_ns=(1, 2**63 - 1))
         limits["risk_phase"] = (0, 8)
     for line in raw.splitlines():
         value = re.fullmatch(rb"INSTRUMENTATION_STATUS: (\w+)=(-?[0-9]{1,19})", line)
@@ -381,19 +384,61 @@ def sampled_result(packet, bracket, calibration=False):
     return end
 
 
-def capture_screens(tv, visual, ready_ns):
+def complete_png(data):
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    cursor, header, image_data = 8, False, False
+    while cursor + 12 <= len(data):
+        size = int.from_bytes(data[cursor:cursor + 4], "big")
+        tag, end = data[cursor + 4:cursor + 8], cursor + 8 + size
+        if end + 4 > len(data) or zlib.crc32(memoryview(data)[cursor + 4:end]) != int.from_bytes(data[end:end + 4], "big"):
+            return False
+        if not header:
+            if tag != b"IHDR" or size != 13:
+                return False
+            width = int.from_bytes(data[cursor + 8:cursor + 12], "big")
+            height = int.from_bytes(data[cursor + 12:cursor + 16], "big")
+            if not 0 < width * height <= 1920 * 1080 or width * 9 != height * 16:
+                return False
+            header = True
+        elif tag == b"IHDR":
+            return False
+        if tag == b"IDAT" and size:
+            image_data = True
+        if tag == b"IEND":
+            return image_data and size == 0 and end + 4 == len(data)
+        cursor = end + 4
+    return False
+
+
+def capture_screens(tv, visual, ready_ns, deadline_ns):
+    # Fixed exits: 1 pair complete, 2 clock deadline, 3 ADB timeout, 4 ADB status,
+    # 5 invalid PNG, 6 excessive length, 7 clock/transport exception.
     samples = []
-    for _ in range(2):
-        start = device_ns(tv, visual)
-        if not ready_ns - 10 * NS_MS <= start <= ready_ns + 1700 * NS_MS:
-            break
-        screenshot = tv.adb("exec-out", "screencap", "-p", timeout=3, check=False)
-        end = device_ns(tv, visual) + 10 * NS_MS
-        if (screenshot.returncode or not screenshot.stdout.startswith(b"\x89PNG\r\n\x1a\n") or
-                len(screenshot.stdout) > 20_000_000 or end > ready_ns + 2050 * NS_MS):
-            break
-        samples.append((start, end, screenshot.stdout))
-    return samples
+    if deadline_ns - ready_ns != 7500 * NS_MS:
+        return samples, 2
+    try:
+        for _ in range(2):
+            start = device_ns(tv, visual)
+            if not ready_ns - 10 * NS_MS <= start <= deadline_ns:
+                return samples, 2
+            screenshot = tv.adb("exec-out", "screencap", "-p", timeout=3.5, check=False)
+            end = device_ns(tv, visual) + 10 * NS_MS
+            if screenshot.returncode:
+                return samples, 4
+            if len(screenshot.stdout) > 20_000_000:
+                return samples, 6
+            if not complete_png(screenshot.stdout):
+                return samples, 5
+            if not start <= end <= deadline_ns:
+                return samples, 2
+            samples.append((start, end, screenshot.stdout))
+    except Exception as error:
+        timeout_errors = (TimeoutError, subprocess.TimeoutExpired)
+        if isinstance(error, timeout_errors) or isinstance(error.__cause__, timeout_errors):
+            return samples, 3
+        return samples, 7
+    return samples, 1
 
 
 def observe_pair(tv, visual, identity, recorder_active, report, calibration_steps=None,
@@ -427,12 +472,15 @@ def observe_pair(tv, visual, identity, recorder_active, report, calibration_step
                     observed = packets(raw, calibration)
                     if snapshot and recorder_active() and proc.poll() is None:
                         for code, label in ((30, "pre"), (40, "post")):
-                            stamp = observed.get(code, {}).get("capture_ns")
-                            if (stamp is not None and label not in endpoint_capture and
+                            capture_ready = observed.get(code, {})
+                            stamp = capture_ready.get("capture_ns")
+                            deadline_ns = capture_ready.get("capture_deadline_ns")
+                            if (stamp is not None and deadline_ns is not None and label not in endpoint_capture and
                                     (code == 30 or sent[0]) and app_window(tv)):
-                                samples = capture_screens(tv, visual, stamp)
+                                samples, exit_code = capture_screens(tv, visual, stamp, deadline_ns)
                                 endpoint_capture[label] = samples
                                 report["right_" + label + "_screens"] = len(samples)
+                                report["right_" + label + "_capture_exit"] = exit_code
                     for index, key in enumerate(keys):
                         ready, done = observed.get(10 + index), observed.get(20 + index)
                         if done is not None or attempted[index] or not ready:

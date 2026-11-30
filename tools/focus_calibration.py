@@ -216,7 +216,7 @@ def screenshot_metrics(command, private, display_raw, capture, report):
         ], timeout=20).stdout
         return np.frombuffer(pixels, dtype="uint8").reshape(height, width, 3)
 
-    frames = [decode(path, (W, H)) for path in paths]
+    frames = np.stack([decode(path, (W, H)) for path in paths])
     report["right_capture_valid"] = 1
     general = np.max(np.abs(frames[3].astype(np.int16) - frames[1].astype(np.int16)), axis=2)
     report["right_screens_changed"] = int(np.mean(general >= 12) >= .01)

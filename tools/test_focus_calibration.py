@@ -1,6 +1,7 @@
 """Synthetic regression controls for the real visual calibration probe."""
 
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -16,6 +17,14 @@ import w17_safe_visual as visual
 def packet_bounds(**regions):
     return {f"{name}_{side}": value for name, rect in regions.items()
             for side, value in zip(("left", "top", "right", "bottom"), rect)}
+
+
+def encode_png(frame):
+    return subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{pixels.W}x{pixels.H}", "-i", "pipe:0", "-frames:v", "1", "-threads", "1",
+        "-f", "image2pipe", "-vcodec", "png", "pipe:1"
+    ], input=frame.tobytes(), check=True, capture_output=True).stdout
 
 
 class CalibrationTests(unittest.TestCase):
@@ -120,8 +129,9 @@ class CalibrationTests(unittest.TestCase):
             with self.subTest(region=region, screenshots=shots), tempfile.TemporaryDirectory() as directory:
                 screen = b"synthetic-private-png-placeholder"
                 source = dict(source=5, method=1, attempts=3, from_ns=100_000_000, source_region=region)
-                pre, ready, after = (status(30, capture_ns=20_000_000), status(10, **source),
-                                     status(40, capture_ns=150_000_000))
+                pre, ready, after = (status(30, capture_ns=20_000_000, capture_deadline_ns=7_520_000_000),
+                                     status(10, **source),
+                                     status(40, capture_ns=150_000_000, capture_deadline_ns=7_650_000_000))
                 done = status(20, **source, after_ns=149_000_000, end=2, end_reason=0,
                               target_region=region, hidden_samples=0, capture_closed_ns=400_000_000)
                 root = Path(directory)
@@ -138,12 +148,53 @@ class CalibrationTests(unittest.TestCase):
                 post_screens = [(170_000_000, 190_000_000, screen)] * 2
                 with patch.object(visual, "app_window", return_value=True), \
                         patch.object(visual, "device_ns", return_value=120_000_000), \
-                        patch.object(visual, "capture_screens", side_effect=[pre_screens, post_screens]):
+                        patch.object(visual, "capture_screens",
+                                     side_effect=[(pre_screens, 1 if shots == 2 else 2), (post_screens, 1)]):
                     visual.observe_pair(device, capture, None, lambda: True, report, observations,
                                         visual.RIGHT_ONLY, endpoints)
                 self.assertEqual(report["direction_inputs"], expected)
                 self.assertEqual("packet" in endpoints, bool(expected))
                 self.assertNotIn("private-png", str(visual.check_report(report)))
+
+    def test_slow_second_screenshot_survives_capture_window(self):
+        mock_device = Mock()
+        screenshot = encode_png(self.before)
+        mock_device.adb.return_value = SimpleNamespace(returncode=0, stdout=screenshot)
+        with patch.object(visual, "device_ns", side_effect=[stamp * pixels.NS_MS for stamp in (150, 1700, 1900, 3600)]):
+            samples, status = visual.capture_screens(mock_device, Mock(), 100 * pixels.NS_MS, 7600 * pixels.NS_MS)
+        self.assertEqual((len(samples), status), (2, 1))
+        wrapped = RuntimeError("synthetic wrapper")
+        wrapped.__cause__ = subprocess.TimeoutExpired("mock", 3.5)
+        mock_device.adb.side_effect = [SimpleNamespace(returncode=0, stdout=screenshot), wrapped]
+        with patch.object(visual, "device_ns", side_effect=[stamp * pixels.NS_MS for stamp in (150, 1700, 1900)]):
+            samples, status = visual.capture_screens(mock_device, Mock(), 100 * pixels.NS_MS, 7600 * pixels.NS_MS)
+        self.assertEqual((len(samples), status), (1, 3))
+
+    def test_invalid_png_cannot_satisfy_capture_gate(self):
+        screenshot = encode_png(self.before)
+        mock_device = Mock()
+        for damaged in (screenshot[:8], screenshot[:-12], screenshot[:-1] + bytes([screenshot[-1] ^ 1])):
+            with self.subTest(size=len(damaged)), patch.object(visual, "device_ns", side_effect=[120, 150]):
+                mock_device.adb.return_value = SimpleNamespace(returncode=0, stdout=damaged)
+                captures, status = visual.capture_screens(mock_device, Mock(), 100, 100 + 7500 * pixels.NS_MS)
+                self.assertEqual((len(captures), status), (0, 5))
+
+    def test_real_png_endpoints_measure_only_localized_changes(self):
+        def command(args, **kwargs):
+            return subprocess.run(args, check=True, capture_output=True, **kwargs)
+
+        packet = dict(end=2, **packet_bounds(
+            source_before=self.src, source_after=self.src, target_before=self.dest, target_after=self.dest))
+        capture = {"pre": [(0, 1, encode_png(self.before))] * 2,
+                   "post": [(2, 3, encode_png(self.after))] * 2, "packet": packet}
+        with tempfile.TemporaryDirectory() as directory:
+            report = {}
+            pixels.screenshot_metrics(command, Path(directory), f"Physical size: {pixels.W}x{pixels.H}",
+                                      capture, report)
+        self.assertEqual(report["right_capture_valid"], 1)
+        self.assertEqual(report["right_screen_comparable"], 1)
+        self.assertEqual(report["right_screen_outside_delta"], 0)
+        self.assertEqual(report["right_screen_focus_signal"], 1)
 
     def test_rendered_scale_measures_pixels_and_rejects_anisotropy(self):
         rng = np.random.default_rng(1705)

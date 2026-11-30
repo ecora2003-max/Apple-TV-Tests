@@ -416,9 +416,11 @@ public final class FocusProbe extends Instrumentation {
 
     private static void captureStatus(Instrumentation observer, int code) {
         Bundle capture = new Bundle();
-        number(capture, "capture_ns", SystemClock.elapsedRealtimeNanos());
+        long now = SystemClock.elapsedRealtimeNanos();
+        number(capture, "capture_ns", now);
+        number(capture, "capture_deadline_ns", now + 7_500_000_000L);
         observer.sendStatus(code, capture);
-        SystemClock.sleep(2200);
+        SystemClock.sleep(8000);
     }
 
     private static Found settledTop(UiAutomation ui, int window, Bundle packet) {
