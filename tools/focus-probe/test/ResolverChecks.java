@@ -40,6 +40,17 @@ public class ResolverChecks {
         }
         count++;
     }
+
+    static void region(UiAutomation ui,int expected) throws Exception {
+        Class<?> cls=Class.forName("tv.applemusic.checks.focus.FocusProbe");
+        Method fn=cls.getDeclaredMethod("focus",UiAutomation.class,Boolean.TYPE);
+        fn.setAccessible(true);
+        Object result=fn.invoke(null,ui,true);
+        Field area=result.getClass().getDeclaredField("region");
+        area.setAccessible(true);
+        if(area.getInt(result)!=expected)throw new AssertionError("expected focus region "+expected);
+        count++;
+    }
     public static void main(String[] unused) throws Exception {
         UiAutomation u=new UiAutomation();
         verify(u,7,0);
@@ -178,6 +189,13 @@ public class ResolverChecks {
         w.type=1;
         w.id=42;
         verify(u,12,0,true);
+        w.id=9;
+        one.resource="com.apple.android.music:id/top_nav_tabs";
+        region(u,1);
+        root.resource="com.apple.android.music:id/privacy_layout";
+        region(u,7);
+        root.resource="other.package:id/privacy_layout";
+        region(u,1);
         System.out.println(count+" production resolver checks passed on host");
     }
 }

@@ -80,6 +80,24 @@ def owner(symbol):
     return "other"
 
 
+def android_area(symbol, method):
+    if symbol.startswith(("android.view.", "android.widget.", "androidx.recyclerview.")):
+        if method in {"measure", "onMeasure", "layout", "onLayout", "setMeasuredDimension"}:
+            return "view-measure-layout"
+        if method in {"draw", "onDraw", "dispatchDraw", "drawChild"}:
+            return "view-rendering"
+        if method in {"dispatchKeyEvent", "requestFocus", "clearFocus", "focusSearch"}:
+            return "view-input-focus"
+        return "view-other"
+    for prefix, kind in (("android.content.res.", "resources"), ("androidx.compose.", "compose"),
+                         ("android.animation.", "animation"), ("android.graphics.", "graphics"),
+                         ("android.app.", "activity-service"), ("android.os.", "framework-runtime"),
+                         ("android.media.", "media")):
+        if symbol.startswith(prefix):
+            return kind
+    return "framework-other" if owner(symbol) == "android" else "outside-framework"
+
+
 def public_companion_sources(source):
     """Only symbols and lines in this pinned, public checkout can be reported."""
     index = {}
@@ -152,11 +170,12 @@ def summarize(log, marks, source):
               "matched_final_pid": any(pid in pids.get("after-visual", set()) for _, pid, _, _ in hits),
               "cold_pid_at_end": bool(pids["after-cold-start"] & pids["after-visual"])
               if pids.get("after-cold-start") and pids.get("after-visual") else None}
-    names, roots, origins, companion = [], [], [], []
+    names, roots, origins, areas, companion = [], [], [], [], []
     index = None
     for i, stamp, pid in windows:
         causes = []
         frame_origin = None
+        frame_area = None
         for next_stamp, next_pid, tag, message in rows[i+1:]:
             if next_stamp > stamp + 3500:
                 break
@@ -168,13 +187,15 @@ def summarize(log, marks, source):
             if problem:
                 causes.append(exception_kind(problem[1]))
                 frame_origin = None
+                frame_area = None
                 continue
             frame = FRAME.match(message)
             if not frame:
                 continue
-            klass, _, filename, number = frame.groups()
+            klass, method, filename, number = frame.groups()
             if frame_origin is None:
                 frame_origin = owner(klass)
+                frame_area = android_area(klass, method)
             if owner(klass) == "companion":
                 if index is None:
                     index = public_companion_sources(source)
@@ -188,6 +209,8 @@ def summarize(log, marks, source):
             roots.append(causes[-1])
         if frame_origin:
             origins.append(frame_origin)
+            areas.append(frame_area)
     result.update(exceptions=capped(names), event_exceptions=capped(event_exceptions), deepest_exceptions=capped(roots),
-                  deepest_frame_family=capped(origins), public_companion_frames=capped(companion))
+                  deepest_frame_family=capped(origins), deepest_frame_area=capped(areas),
+                  public_companion_frames=capped(companion))
     return result

@@ -78,11 +78,15 @@ def run_visual(harness, tv, component, source, private, result):
     script = Path(__file__).resolve().with_name("w17_safe_visual.py")
     report_path = private / "safe.json"
     env = dict(os.environ, W17_HARNESS_TOOLS=str(source / "tools"))
+    flags = []
+    if os.environ.get("TV_MODE") == "calibrate":
+        flags.append("--calibrate")
+        if os.environ.get("TV_CALIBRATION_PLAN") == "right-only":
+            flags.append("--right-only")
     with (tv.out / "visual-debug.log").open("wb") as debug:
         completed = subprocess.run(
             [sys.executable, "-B", str(script), "--serial", SERIAL, "--component", component,
-             "--report", str(report_path),
-             *(["--calibrate"] if os.environ.get("TV_MODE") == "calibrate" else [])],
+             "--report", str(report_path), *flags],
             stdout=debug, stderr=subprocess.STDOUT, env=env, timeout=250, check=False,
         )
     result["visual"] = public_report(report_path)

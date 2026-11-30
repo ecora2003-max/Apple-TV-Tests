@@ -10,6 +10,10 @@ public class AccessibilityNodeInfo {
     public List<AccessibilityNodeInfo> child=new ArrayList<>();
     public boolean risky,clickable,longClickable,scrollable,editable,checkable;
     public String kind="android.view.View";
+    public String resource="";
+    public String getViewIdResourceName() {
+        return resource;
+    }
     public CharSequence getClassName() {
         return kind;
     }

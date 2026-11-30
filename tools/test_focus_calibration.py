@@ -1,12 +1,15 @@
 """Synthetic regression controls for the real visual calibration probe."""
 
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 import focus_calibration as pixels
+from scale_estimator import estimate
 import w17_safe_visual as visual
 
 
@@ -72,6 +75,73 @@ class CalibrationTests(unittest.TestCase):
     def test_post_focus_hazard_prevents_claim_and_next_direction(self):
         packet = dict(source=5, method=2, attempts=1, from_ns=10, after_ns=50, end=2, end_reason=19)
         self.assertEqual(visual.sampled_result(packet, (20, 30)), 3)
+
+    def test_calibrated_post_focus_requires_typed_diagnostics(self):
+        packet = dict(source=5, method=2, attempts=1, from_ns=10, after_ns=50, end=2, end_reason=0,
+                      source_region=0, target_region=1, hidden_samples=0)
+        self.assertEqual(visual.sampled_result(packet, (20, 30), True), 2)
+        for key in ("end_reason", "source_region", "target_region", "hidden_samples"):
+            self.assertEqual(visual.sampled_result({k: v for k, v in packet.items() if k != key},
+                                                   (20, 30), True), 3)
+
+    def test_right_only_handshake_sends_exactly_one_right(self):
+        def status(code, **fields):
+            return "".join(f"INSTRUMENTATION_STATUS: {key}={value}\n" for key, value in fields.items()) + (
+                f"INSTRUMENTATION_STATUS_CODE: {code}\n")
+
+        source = dict(source=5, method=1, attempts=1, from_ns=100_000_000)
+        ready = status(10, **source)
+        done = status(20, **source, after_ns=180_000_000, end=2, end_reason=0,
+                      source_region=1, target_region=1, hidden_samples=0)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = root / "observer"
+            runner.write_text("#!/usr/bin/env python3\nimport time\n"
+                              f"print({ready!r}, end='', flush=True)\ntime.sleep(.22)\n"
+                              f"print({done!r}, end='', flush=True)\n")
+            runner.chmod(0o700)
+            device, capture = Mock(), Mock()
+            device.args.adb, device.args.serial, device.out = str(runner), "emulator-5554", root
+            capture.inject.return_value = [(130_000_000, 140_000_000)]
+            report, observations = dict.fromkeys(visual.CALIBRATION_LIMITS, 0), []
+            with patch.object(visual, "app_window", return_value=True), \
+                    patch.object(visual, "device_ns", return_value=120_000_000):
+                visual.observe_pair(device, capture, None, lambda: True, report, observations, visual.RIGHT_ONLY)
+            capture.inject.assert_called_once_with(device, ["KEYCODE_DPAD_RIGHT"], False, [])
+            self.assertEqual(report["right_native_end"], 2)
+            self.assertEqual(report["direction_inputs"], 1)
+
+    def test_rendered_scale_measures_pixels_and_rejects_anisotropy(self):
+        rng = np.random.default_rng(1705)
+        height, width = 272, 416
+        x0, y0 = (width - 1) / 2, (height - 1) / 2
+        base = rng.normal(size=(height, width))
+        for axis in (0, 1):
+            for _ in range(2):
+                base = sum(np.roll(base, k, axis) * weight for k, weight in zip(range(-2, 3), (1, 4, 6, 4, 1))) / 16
+        base = (base - base.min()) / (base.max() - base.min()) * 165 + 40
+        y, x = np.indices(base.shape)
+
+        def rgb(data):
+            return np.repeat(data[:, :, None], 3, axis=2).astype("uint8")
+
+        def render(scale_x, scale_y):
+            sx = np.clip((x - x0 - 2) / scale_x + x0, 0, width - 2.001)
+            sy = np.clip((y - y0 + 2) / scale_y + y0, 0, height - 2.001)
+            ix, iy = sx.astype(int), sy.astype(int)
+            fx, fy = sx - ix, sy - iy
+            values = ((1 - fy) * ((1 - fx) * base[iy, ix] + fx * base[iy, ix + 1]) +
+                      fy * ((1 - fx) * base[iy + 1, ix] + fx * base[iy + 1, ix + 1]))
+            return rgb(.72 * values + 32)
+
+        bounds = (110, 66, 306, 206)
+        for scale in (1.0, 1.07, 1 / 1.07):
+            with self.subTest(scale=scale):
+                actual, overlap = estimate(rgb(base), render(scale, scale), bounds)
+                self.assertLessEqual(abs(actual - round(1000 * scale)), 3)
+                self.assertGreater(overlap, 850)
+        self.assertIsNone(estimate(rgb(base), render(1.07, 1), bounds))
+        self.assertIsNone(estimate(rgb(base), rgb(np.zeros_like(base)), bounds))
 
 
 if __name__ == "__main__":

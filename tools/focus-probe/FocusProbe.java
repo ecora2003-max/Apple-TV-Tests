@@ -24,13 +24,16 @@ public final class FocusProbe extends Instrumentation {
     private String expected;
     private boolean survey;
     private boolean calibration;
+    private boolean rightOnly;
 
     @Override public void onCreate(Bundle input) {
         super.onCreate(input);
         nonce = input.getString("nonce", "");
         expected = input.getString("expected", "");
         survey = "1".equals(input.getString("survey", ""));
-        calibration = "1".equals(input.getString("calibration", ""));
+        String plan = input.getString("calibration", "");
+        rightOnly = "2".equals(plan);
+        calibration = "1".equals(plan) || rightOnly;
         start();
     }
 
@@ -76,6 +79,7 @@ public final class FocusProbe extends Instrumentation {
         boolean complete;
         RiskSummary risks;
         Map<AccessibilityNodeInfo, Rect> bounds;
+        int region;
         Found(AccessibilityNodeInfo node, int reason, int method) {
             this.node = node;
             this.reason = reason;
@@ -257,7 +261,44 @@ public final class FocusProbe extends Instrumentation {
         }
         checked.complete = true;
         checked.bounds = bounds;
+        if (calibration) checked.region = focusRegion(checked.node, parents);
         return checked;
+    }
+
+    private static int focusRegion(AccessibilityNodeInfo node,
+                                   Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
+        int nearest = 0;
+        while (node != null) {
+            String resource = value(node.getViewIdResourceName());
+            int area = resourceRegion(resource);
+            if (area == 7) return area;
+            if (nearest == 0) nearest = area;
+            node = parents.get(node);
+        }
+        return nearest;
+    }
+
+    private static int resourceRegion(String resource) {
+        String prefix = PACKAGE + ":id/";
+        if (!resource.startsWith(prefix)) return 0;
+        switch (resource.substring(prefix.length())) {
+            case "top_nav_tabs": case "bottom_navigation": case "bottom_navigation_tabs_frame":
+            case "bottom_nav_view": case "bottom_navigation_root_flat":
+            case "bottom_navigation_root_stacked": return 1;
+            case "top_level_home_page": return 2;
+            case "top_level_library_page": return 3;
+            case "top_level_search_page": return 4;
+            case "top_level_radio_page": return 5;
+            case "mini_player": case "music_player": case "seek_bar_controls":
+            case "player_sheet_container": return 6;
+            case "privacy_layout": case "terms_textview": case "signin_buttons_container":
+            case "welcome_container": case "offers_main": return 7;
+            case "tab_navigation_host": case "nested_nav_host_container":
+            case "nested_nav_host_fragment": return 8;
+            case "dialogs_host": return 9;
+            case "top_level_new_page": return 10;
+            default: return 0;
+        }
     }
 
     // The historical passive probe reports every bit. Calibration evaluates the focused
@@ -378,7 +419,7 @@ public final class FocusProbe extends Instrumentation {
             }
             UiAutomation ui = observer();
             AccessibilityNodeInfo pairOrigin = null, previousAfter = null;
-            int stages = calibration ? 4 : 2;
+            int stages = rightOnly ? 1 : calibration ? 4 : 2;
             // One read-only connection preserves native node identity across successive observations.
             for (phase = 0; phase < stages; phase++) {
                 Bundle packet = new Bundle();
@@ -386,6 +427,12 @@ public final class FocusProbe extends Instrumentation {
                 number(packet, "source", source.reason);
                 if (source.node == null || source.reason != 5) {
                     if (source.risks != null) source.risks.write(packet, 1 + phase * 2);
+                    sendStatus(20 + phase, packet);
+                    break;
+                }
+                if (calibration && source.region == 7) {
+                    number(packet, "source", 19);
+                    number(packet, "source_region", source.region);
                     sendStatus(20 + phase, packet);
                     break;
                 }
@@ -399,6 +446,7 @@ public final class FocusProbe extends Instrumentation {
                 SystemClock.sleep(160);
                 Found settled = focus(ui, calibration);
                 int reason = after.reason != 5 ? after.reason : settled.reason != 5 ? settled.reason : 0;
+                if (calibration && reason == 0 && (after.region == 7 || settled.region == 7)) reason = 19;
                 int end = after.node == null || settled.node == null ? 3 :
                     source.node.getWindowId() != after.node.getWindowId() ||
                     !after.node.equals(settled.node) || (reason == 0 && !ordinary(settled.node)) ? 4 :
@@ -413,6 +461,11 @@ public final class FocusProbe extends Instrumentation {
                     bounds(packet, "source_after", settled, source.node);
                     bounds(packet, "target_before", source, settled.node);
                     bounds(packet, "target_after", settled, settled.node);
+                }
+                if (calibration) {
+                    number(packet, "source_region", source.region);
+                    number(packet, "target_region", settled.region);
+                    number(packet, "hidden_samples", (after.reason == 18 ? 1 : 0) + (settled.reason == 18 ? 1 : 0));
                 }
                 sendStatus(20 + phase, packet);
                 if (reason != 0 || (end != 2 && (!calibration || end != 1))) break;

@@ -17,6 +17,10 @@ METRIC_LIMITS = {
     "transition_frames": 1000,
     "transition_gap_ms": 3000,
     "transition_dense": 1,
+    "rendered_target_scale": 1140,
+    "rendered_target_score": 1000,
+    "rendered_source_scale": 1140,
+    "rendered_source_score": 1000,
 }
 
 
@@ -31,7 +35,7 @@ def screen_size(raw):
     return (width, height) if width * 9 == height * 16 else None
 
 
-def region(packet, prefix, display):
+def region(packet, prefix, display, resolution=(W, H)):
     coords = tuple(packet.get(prefix + "_" + side) for side in ("left", "top", "right", "bottom"))
     if any(value is None for value in coords):
         return None
@@ -39,7 +43,8 @@ def region(packet, prefix, display):
     dw, dh = display
     if not (0 <= x0 < x1 <= dw and 0 <= y0 < y1 <= dh):
         return None
-    return round(x0 * W / dw), round(y0 * H / dh), round(x1 * W / dw), round(y1 * H / dh)
+    width, height = resolution
+    return round(x0 * width / dw), round(y0 * height / dh), round(x1 * width / dw), round(y1 * height / dh)
 
 
 def union(a, b):
@@ -111,6 +116,8 @@ def analyze_focus(video, command, times, display_raw, steps, report):
     if len(pixels) != len(times) * W * H * 3:
         return
     frames = np.frombuffer(pixels, dtype="uint8").reshape(len(times), H, W, 3)
+    scale_steps = []
+    regions = ("source_before", "source_after", "target_before", "target_after")
     for direction, (lo, hi), packet in steps:
         begin = bisect.bisect_left(times, lo) - 1
         end = bisect.bisect_right(times, min(packet["after_ns"], hi + 1500 * NS_MS)) - 1
@@ -123,7 +130,59 @@ def analyze_focus(video, command, times, display_raw, steps, report):
         report[direction + "_transition_gap_ms"] = min(3000, max(gaps))
         report[direction + "_transition_dense"] = int(max(gaps) <= 140 and end - begin >= 3)
         if packet["end"] == 2:
-            bounds = [region(packet, name, display) for name in
-                      ("source_before", "source_after", "target_before", "target_after")]
+            bounds = [region(packet, name, display) for name in regions]
             for name, value in compare_pixels(frames[begin], frames[end], bounds):
                 report[direction + "_" + name] = value
+            if (report.get(direction + "_pixel_comparable") and report.get(direction + "_outside_delta", 255) <= 8 and
+                    begin > 0 and end > begin + 2 and lo - times[begin - 1] <= 1500 * NS_MS and
+                    times[end - 1] - hi >= 250 * NS_MS and
+                    endpoint_stable(frames, begin, end, bounds)):
+                scale_steps.append((direction, begin, end, packet))
+    if scale_steps:
+        rendered_scale(video, command, display, regions, scale_steps, report)
+
+
+def endpoint_stable(frames, begin, end, bounds):
+    import numpy as np
+
+    for index, selected in ((begin, (bounds[0], bounds[2])), (end, (bounds[1], bounds[3]))):
+        for x0, y0, x1, y1 in selected:
+            current = frames[index, y0:y1, x0:x1].astype(np.int16)
+            previous = frames[index - 1, y0:y1, x0:x1].astype(np.int16)
+            if np.percentile(np.max(np.abs(current - previous), axis=2), 90) > 8:
+                return False
+    return True
+
+
+def rendered_scale(video, command, display, regions, steps, report):
+    import numpy as np
+    from scale_estimator import estimate
+
+    width, height = report.get("frame_width", 0), report.get("frame_height", 0)
+    if width <= 0 or height <= 0 or width * height > 1920 * 1080 or width * 9 != height * 16:
+        return
+    positions = sorted({index for _, first, last, _ in steps for index in (first, last)})
+    selector = "+".join(f"eq(n\\,{index})" for index in positions)
+    pixels = command([
+        "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-i", str(video), "-map", "0:v:0",
+        "-vf", "select=" + selector, "-vsync", "0", "-threads", "1",
+        "-frames:v", str(len(positions)), "-pix_fmt", "rgb24", "-an", "-f", "rawvideo", "pipe:1"
+    ], timeout=45).stdout
+    if len(pixels) != len(positions) * width * height * 3:
+        return
+    frames = dict(zip(positions, np.frombuffer(pixels, dtype="uint8").reshape(len(positions), height, width, 3)))
+    for direction, first, last, packet in steps:
+        boxes = [region(packet, name, display, (width, height)) for name in regions]
+        fitted_scales = {role: estimate(frames[first], frames[last], before)
+                         for role, before in (("source", boxes[0]), ("target", boxes[2]))}
+        source = fitted_scales["source"]
+        target = fitted_scales["target"]
+        # A matching non-neutral expansion/shrinkage of both independent components
+        # may be a scene transform. Their pixels would not identify local focus scale.
+        if source and target and abs(source[0] - target[0]) <= 15 and abs(source[0] - 1000) > 15:
+            continue
+        for role, fitted in fitted_scales.items():
+            if fitted:
+                scale, score = fitted
+                report[f"{direction}_rendered_{role}_scale"] = scale
+                report[f"{direction}_rendered_{role}_score"] = score

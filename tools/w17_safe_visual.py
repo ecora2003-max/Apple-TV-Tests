@@ -23,6 +23,7 @@ PACKAGE = "com.apple.android.music"
 HASH = selected().sha256
 KEYS = ("down", "up")
 CALIBRATION_KEYS = KEYS + ("right", "left")
+RIGHT_ONLY = ("right",)
 WIDTH, HEIGHT = 96, 54
 NS_MS = 1_000_000
 MAX_FRAMES = 12000
@@ -68,7 +69,13 @@ CALIBRATION_LIMITS = {
     "moving_input_windows": len(CALIBRATION_KEYS),
     "risk_phase": 8,
     "round_trips_observed": 2,
-    "live_calibration": 1,
+    "live_calibration": 2,
+    "wide_top_marker": 1,
+    "main_content_fragment_seen": 1,
+    "main_nav_host_fragment_seen": 1,
+    "new_fragment_seen": 1,
+    "library_fragment_seen": 1,
+    "radio_fragment_seen": 1,
     **{key + "_guard": 19 for key in CALIBRATION_KEYS},
     **{key + "_native_source": 19 for key in CALIBRATION_KEYS},
     **{key + "_native_end": 5 for key in CALIBRATION_KEYS},
@@ -76,6 +83,9 @@ CALIBRATION_LIMITS = {
     **{key + "_native_tries": 6 for key in CALIBRATION_KEYS},
     **{key + "_native_post_reason": 19 for key in CALIBRATION_KEYS},
     **{key + "_outcome": 7 for key in CALIBRATION_KEYS},
+    **{key + "_source_region": 10 for key in CALIBRATION_KEYS},
+    **{key + "_target_region": 10 for key in CALIBRATION_KEYS},
+    **{key + "_hidden_samples": 2 for key in CALIBRATION_KEYS},
     **{direction + "_" + metric: limit for direction in CALIBRATION_KEYS
        for metric, limit in METRIC_LIMITS.items()},
 }
@@ -105,8 +115,8 @@ def check_report(report):
 
 def public_report(path):
     with Path(path).open("rb") as stream:
-        raw = stream.read(4097)
-    if len(raw) > 4096:
+        raw = stream.read(8193)
+    if len(raw) > 8192:
         raise ValueError("invalid evidence")
     return check_report(json.loads(raw, object_pairs_hook=unique_map))
 
@@ -215,6 +225,15 @@ def fragment_inventory(tv, report):
         report[key] = int(any(re.search(r"(?<![\w$])" + name + r"\{", text) for name in classes))
     report["privacy_required_flag"] = int(bool(report["gdpr_fragment_seen"] and
                                               re.search(r"\bneeds_privacy_acceptance=true\b", text)))
+    if "live_calibration" in report:
+        report["wide_top_marker"] |= int(bool(re.search(r"\b(?:app|com\.apple\.android\.music):id/top_nav_tabs\b",
+                                                        text)))
+        for key, marker in (("main_content_fragment_seen", "MusicContentFragment"),
+                            ("main_nav_host_fragment_seen", "NavHostContainerFragment"),
+                            ("new_fragment_seen", "NewTabFragment"),
+                            ("library_fragment_seen", "LibraryComposeContentFragment"),
+                            ("radio_fragment_seen", "RadioFragment")):
+            report[key] = int(bool(re.search(r"(?<![\w$])" + marker + r"\{", text)))
 
 
 def inventory(root, report):
@@ -254,6 +273,8 @@ def inventory(root, report):
                                           for member in ("offers_main", "close_button", "offer_btn")))
     for name, members in markers.items():
         report[name] = int(any(f"{PACKAGE}:id/{member}" in ids for member in members))
+    if "wide_top_marker" in report:
+        report["wide_top_marker"] = int(f"{PACKAGE}:id/top_nav_tabs" in ids)
 
 
 def onboarding_signature(tv, root):
@@ -312,6 +333,7 @@ def packets(raw, calibration=False):
     limits.update({key: (0, bound) for key, bound in LIMITS.items() if key.startswith("risk_")})
     if calibration:
         limits.update({key: (-4096, 8192) for key in COORDINATES})
+        limits.update(source_region=(0, 10), target_region=(0, 10), hidden_samples=(0, 2))
         limits["risk_phase"] = (0, 8)
     for line in raw.splitlines():
         value = re.fullmatch(rb"INSTRUMENTATION_STATUS: (\w+)=(-?[0-9]{1,19})", line)
@@ -335,7 +357,7 @@ def packets(raw, calibration=False):
     return result
 
 
-def sampled_result(packet, bracket):
+def sampled_result(packet, bracket, calibration=False):
     if (packet.get("source") != 5 or packet.get("method") not in (1, 2) or
             not 1 <= packet.get("attempts", 0) <= 6 or not bracket):
         return 0
@@ -343,14 +365,20 @@ def sampled_result(packet, bracket):
         return 5
     if packet.get("end_reason", 0) != 0:
         return 3
-    return packet.get("end", 0)
+    end = packet.get("end", 0)
+    if calibration and end in (1, 2) and (set(("source_region", "target_region")) - packet.keys() or
+            packet.get("end_reason") != 0 or packet.get("hidden_samples") != 0):
+        return 3
+    return end
 
 
-def observe_pair(tv, visual, identity, recorder_active, report, calibration_steps=None):
+def observe_pair(tv, visual, identity, recorder_active, report, calibration_steps=None, calibration_keys=CALIBRATION_KEYS):
     calibration = calibration_steps is not None
     nonce = secrets.token_hex(16)
-    keys = CALIBRATION_KEYS if calibration else KEYS
-    proof = ["-e", "calibration", "1"] if calibration else [
+    keys = calibration_keys if calibration else KEYS
+    if calibration and keys not in (CALIBRATION_KEYS, RIGHT_ONLY):
+        raise ValueError("unknown direction plan")
+    proof = ["-e", "calibration", "2" if keys == RIGHT_ONLY else "1"] if calibration else [
         "-e", "nonce", nonce, "-e", "expected", native_token(identity, nonce)]
     args = [tv.args.adb, "-s", tv.args.serial, "shell", "am", "instrument", "-w", "-r",
             *proof, "tv.applemusic.checks.focus/.FocusProbe"]
@@ -377,7 +405,8 @@ def observe_pair(tv, visual, identity, recorder_active, report, calibration_step
                                 not 1 <= ready.get("attempts", 0) <= 6):
                             continue
                         required_prior = (1, 2) if calibration else (2,)
-                        if index and sampled_result(observed.get(19 + index, {}), sent[index - 1]) not in required_prior:
+                        if index and sampled_result(observed.get(19 + index, {}), sent[index - 1],
+                                                    calibration) not in required_prior:
                             continue
                         if proc.poll() is not None or not recorder_active() or not app_window(tv):
                             continue
@@ -410,7 +439,10 @@ def observe_pair(tv, visual, identity, recorder_active, report, calibration_step
         report[key + "_native_tries"] = packet.get("attempts", 0)
         report[key + "_native_post_reason"] = packet.get("end_reason", 0)
         report[key + "_native_source"] = packet.get("source", 1)
-        end = sampled_result(packet, sent[index])
+        if calibration:
+            for field in ("source_region", "target_region", "hidden_samples"):
+                report[key + "_" + field] = packet.get(field, 0)
+        end = sampled_result(packet, sent[index], calibration)
         report[key + "_native_end"] = end
         report[key + "_guard"] = 18 if not sent[index] else 16 if end in (1, 2) else 19
         report[key + "_outcome"] = 2 if not sent[index] else 3 if end == 2 else 4 if end == 1 else 7
@@ -421,7 +453,7 @@ def observe_pair(tv, visual, identity, recorder_active, report, calibration_step
     return [bracket for bracket in sent if bracket]
 
 
-def drive(tv, visual, report, recorder_active, calibration_steps=None):
+def drive(tv, visual, report, recorder_active, calibration_steps=None, calibration_keys=CALIBRATION_KEYS):
     # One initial XML calibration, then exclusively ONE continuously connected native observer.
     # Every source and the optional inverse step require complete independent native risk sweeps.
     if not recorder_active() or not app_window(tv):
@@ -434,7 +466,7 @@ def drive(tv, visual, report, recorder_active, calibration_steps=None):
             break
         time.sleep(0.3)
     if calibration_steps is not None:
-        return observe_pair(tv, visual, None, recorder_active, report, calibration_steps)
+        return observe_pair(tv, visual, None, recorder_active, report, calibration_steps, calibration_keys)
     if state is None or state[1] is None:
         report["down_guard"] = reason if state is None else 15
         report["down_outcome"] = 2
@@ -565,7 +597,8 @@ def run(args, temp, report):
                             break
                         time.sleep(0.5)
                     if report["app_window_seen"] and active():
-                        events = drive(tv, visual, report, active, steps)
+                        plan = RIGHT_ONLY if args.right_only else CALIBRATION_KEYS
+                        events = drive(tv, visual, report, active, steps, plan)
                 mark(tv, "after-inputs")
                 report["end_app_window_seen"] = int(app_window(tv))
                 tv.shell("sleep", "1.250", timeout=5)
@@ -589,11 +622,14 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--component", required=True)
     parser.add_argument("--calibrate", action="store_true")
+    parser.add_argument("--right-only", action="store_true")
     args = parser.parse_args()
+    if args.right_only and not args.calibrate:
+        parser.error("Right-only requires calibration")
     os.umask(0o077)
     report = dict.fromkeys(CALIBRATION_LIMITS if args.calibrate else LIMITS, 0)
     if args.calibrate:
-        report["live_calibration"] = 1
+        report["live_calibration"] = 2 if args.right_only else 1
     try:
         with tempfile.TemporaryDirectory(prefix="w17-private-video-", dir=args.report.parent) as name:
             run(args, Path(name), report)
