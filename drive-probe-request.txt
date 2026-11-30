@@ -1,2 +1,2 @@
-fixture=W19
-Request: verify signed W19, continuous guarded Android DOWN/UP and measured video under one KVM lock.
+upgrade=TV7-U19
+Request: one verified in-place package update followed by a read-only U19 control survey.

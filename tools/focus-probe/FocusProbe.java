@@ -10,6 +10,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.ArrayDeque;
 import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -19,11 +21,13 @@ public final class FocusProbe extends Instrumentation {
     private static final String PACKAGE = "com.apple.android.music";
     private String nonce;
     private String expected;
+    private boolean survey;
 
     @Override public void onCreate(Bundle input) {
         super.onCreate(input);
         nonce = input.getString("nonce", "");
         expected = input.getString("expected", "");
+        survey = "1".equals(input.getString("survey", ""));
         start();
     }
 
@@ -66,6 +70,8 @@ public final class FocusProbe extends Instrumentation {
         final AccessibilityNodeInfo node;
         final int reason;
         final int method;
+        boolean complete;
+        RiskSummary risks;
         Found(AccessibilityNodeInfo node, int reason, int method) {
             this.node = node;
             this.reason = reason;
@@ -84,6 +90,65 @@ public final class FocusProbe extends Instrumentation {
         if (!node.isEnabled() || !node.isFocusable()) return missing(17);
         if (!node.isVisibleToUser()) return missing(18);
         return new Found(node, 5, method);
+    }
+
+    private static final class RiskSummary {
+        final HashSet<AccessibilityNodeInfo> nodes = new HashSet<>();
+        int mask, enabled, focusable, clickable, adjustable, relation, complete;
+
+        void record(AccessibilityNodeInfo n, int bits) {
+            if (bits == 0 || !nodes.add(n)) return;
+            mask |= bits;
+            if (n.isEnabled()) {
+                enabled++;
+                if ((bits & 1024) != 0) adjustable++;
+            }
+            if (n.isFocusable()) focusable++;
+            if (n.isClickable()) clickable++;
+        }
+
+        static boolean above(AccessibilityNodeInfo possibleParent, AccessibilityNodeInfo n,
+                             Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
+            for (int i = 0; i < 256 && n != null; i++) {
+                n = parents.get(n);
+                if (possibleParent.equals(n)) return true;
+            }
+            return false;
+        }
+
+        Found reject(int fallback, boolean full, AccessibilityNodeInfo focused,
+                     Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
+            if (nodes.isEmpty()) {
+                Found result = missing(fallback);
+                result.complete = full;
+                return result;
+            }
+            complete = full ? 1 : 0;
+            if (full && focused != null) {
+                for (AccessibilityNodeInfo n : nodes) {
+                    relation |= n.equals(focused) ? 1 : above(n, focused, parents) ? 2 :
+                        above(focused, n, parents) ? 4 : 8;
+                }
+            } else {
+                relation = 16;
+            }
+            Found result = missing(19);
+            result.complete = full;
+            result.risks = this;
+            return result;
+        }
+
+        void write(Bundle packet, int phase) {
+            number(packet, "risk_phase", phase);
+            number(packet, "risk_mask", mask);
+            number(packet, "risk_relation", relation);
+            number(packet, "risk_complete", complete);
+            number(packet, "risk_count", nodes.size());
+            number(packet, "risk_enabled", enabled);
+            number(packet, "risk_focusable", focusable);
+            number(packet, "risk_clickable", clickable);
+            number(packet, "risk_setprogress_enabled", adjustable);
+        }
     }
 
     private static Found focus(UiAutomation ui) {
@@ -113,45 +178,68 @@ public final class FocusProbe extends Instrumentation {
         // positions, label uniqueness, DFS order, or a screen-coordinate fallback.
         ArrayDeque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
         HashSet<AccessibilityNodeInfo> seen = new HashSet<>();
+        Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents = new HashMap<>();
+        RiskSummary risks = new RiskSummary();
         pending.add(root);
         AccessibilityNodeInfo unique = null;
         while (!pending.isEmpty()) {
             AccessibilityNodeInfo node = pending.removeFirst();
-            if (seen.size() >= 256 || !seen.add(node)) return missing(14);
-            if (!fresh && !node.refresh()) return missing(14);
-            if (node.getWindowId() != window || !PACKAGE.contentEquals(value(node.getPackageName()))) {
-                return missing(12);
+            if (seen.size() >= 256 || !seen.add(node) || (!fresh && !node.refresh())) {
+                return risks.reject(14, false, null, parents);
             }
-            if (hazard(node)) return missing(19);
+            if (node.getWindowId() != window || !PACKAGE.contentEquals(value(node.getPackageName()))) {
+                return risks.reject(12, false, null, parents);
+            }
+            risks.record(node, hazardMask(node));
             if (node.isFocused()) {
-                if (unique != null) return missing(13);
+                if (unique != null) return risks.reject(13, false, null, parents);
                 unique = node;
             }
             int children = node.getChildCount();
-            if (children + pending.size() + seen.size() > 256) return missing(14);
+            if (children + pending.size() + seen.size() > 256) return risks.reject(14, false, null, parents);
             for (int i = 0; i < children; i++) {
                 AccessibilityNodeInfo child = node.getChild(i);
-                if (child == null) return missing(14);
+                if (child == null) return risks.reject(14, false, null, parents);
+                parents.put(child, node);
                 pending.addLast(child);
             }
         }
-        if (unique == null) return missing(9);
-        if (direct != null && !direct.equals(unique)) return missing(15);
-        return verified(unique, window, direct == null ? 2 : 1);
+        if (unique == null) return risks.reject(9, true, null, parents);
+        if (direct != null && !direct.equals(unique)) return risks.reject(15, true, null, parents);
+        Found checked = verified(unique, window, direct == null ? 2 : 1);
+        if (risks.mask != 0) return risks.reject(19, true, checked.node, parents);
+        checked.complete = true;
+        return checked;
     }
 
-    private static boolean hazard(AccessibilityNodeInfo n) {
+    // Bit labels are fixed and exclusively diagnostic. Every bit, including passive ProgressBar,
+    // still disqualifies the entire window for a directional event.
+    private static int hazardMask(AccessibilityNodeInfo n) {
         String cls = value(n.getClassName());
         String simple = cls.substring(cls.lastIndexOf('.') + 1);
-        return n.isPassword() || n.isEditable() || n.isCheckable() || n.getRangeInfo() != null ||
-            simple.equals("WebView") || simple.equals("EditText") || simple.equals("AutoCompleteTextView") ||
-            simple.equals("MultiAutoCompleteTextView") || simple.equals("SeekBar") || simple.equals("NumberPicker") ||
-            simple.equals("RatingBar") || simple.equals("Spinner") || simple.equals("Switch") ||
-            simple.equals("SwitchCompat") || simple.equals("CheckBox") || simple.equals("RadioButton") ||
-            simple.equals("ToggleButton") ||
-            n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT) ||
-            n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_PASTE) ||
-            n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
+        int mask = n.isPassword() ? 1 : 0;
+        if (n.isEditable() || simple.equals("EditText") || simple.equals("AutoCompleteTextView") ||
+                simple.equals("MultiAutoCompleteTextView")) mask |= 2;
+        if (simple.equals("WebView")) mask |= 4;
+        if (n.isCheckable() || simple.equals("Switch") || simple.equals("SwitchCompat") ||
+                simple.equals("CheckBox") || simple.equals("RadioButton") || simple.equals("ToggleButton")) mask |= 8;
+        if (simple.equals("SeekBar") || simple.equals("RatingBar")) mask |= 32;
+        if (simple.equals("Spinner") || simple.equals("NumberPicker")) mask |= 64;
+        boolean passiveActions = true;
+        for (AccessibilityNodeInfo.AccessibilityAction action : n.getActionList()) {
+            if (action.equals(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)) mask |= 256;
+            if (action.equals(AccessibilityNodeInfo.AccessibilityAction.ACTION_PASTE)) mask |= 512;
+            if (action.equals(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS)) mask |= 1024;
+            if (!(action.equals(AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS) ||
+                  action.equals(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS) ||
+                  action.equals(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN))) passiveActions = false;
+        }
+        if (n.getRangeInfo() != null && (mask & (32 | 64 | 1024)) == 0) {
+            boolean passive = cls.equals("android.widget.ProgressBar") && mask == 0 && passiveActions &&
+                !n.isFocused() && !n.isFocusable() && !n.isClickable() && !n.isLongClickable() && !n.isScrollable();
+            mask |= passive ? 16 : 128;
+        }
+        return mask;
     }
 
     private static void number(Bundle bundle, String key, long value) {
@@ -185,18 +273,52 @@ public final class FocusProbe extends Instrumentation {
         return first;
     }
 
+    private UiAutomation observer() {
+        UiAutomation ui = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        AccessibilityServiceInfo settings = ui.getServiceInfo();
+        settings.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS |
+            AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS |
+            AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        ui.setServiceInfo(settings);
+        return ui;
+    }
+
+    // The passive entry point produces only a final integer report. It has no status handshake.
+    private void surveyWindow() {
+        Bundle packet = new Bundle();
+        try {
+            UiAutomation ui = observer();
+            int attempts = 0;
+            Found state;
+            do {
+                attempts++;
+                state = focus(ui);
+                if (state.complete || (state.reason != 7 && state.reason != 14) || attempts == 3) break;
+                SystemClock.sleep(140);
+            } while (true);
+            number(packet, "survey", 1);
+            number(packet, "source", state.reason);
+            number(packet, "attempts", attempts);
+            number(packet, "method", state.method);
+            number(packet, "complete", state.complete ? 1 : 0);
+            if (state.risks != null) state.risks.write(packet, 0);
+            finish(Activity.RESULT_OK, packet);
+        } catch (RuntimeException unavailable) {
+            finish(Activity.RESULT_CANCELED, new Bundle());
+        }
+    }
+
     @Override public void onStart() {
+        if (survey) {
+            surveyWindow();
+            return;
+        }
         int phase = 0;
         try {
             if (!nonce.matches("[a-f0-9]{32}") || !expected.matches("[a-f0-9]{64}")) {
                 throw new IllegalArgumentException();
             }
-            UiAutomation ui = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
-            AccessibilityServiceInfo settings = ui.getServiceInfo();
-            settings.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS |
-                AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS |
-                AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
-            ui.setServiceInfo(settings);
+            UiAutomation ui = observer();
             AccessibilityNodeInfo original = null, previousAfter = null;
             // The exact same read-only connection and original native node survive the whole pair.
             for (phase = 0; phase < 2; phase++) {
@@ -204,6 +326,7 @@ public final class FocusProbe extends Instrumentation {
                 Found source = confirmed(ui, previousAfter, packet);
                 number(packet, "source", source.reason);
                 if (source.node == null) {
+                    if (source.risks != null) source.risks.write(packet, 1 + phase * 2);
                     sendStatus(20 + phase, packet);
                     break;
                 }
@@ -220,6 +343,8 @@ public final class FocusProbe extends Instrumentation {
                     source.node.getWindowId() != after.node.getWindowId() ||
                     !after.node.equals(settled.node) || !ordinary(settled.node) ? 4 :
                     source.node.equals(after.node) ? 1 : 2;
+                RiskSummary postRisks = after.risks != null ? after.risks : settled.risks;
+                if (postRisks != null) postRisks.write(packet, 2 + phase * 2);
                 number(packet, "end", end);
                 number(packet, "end_reason", reason);
                 number(packet, "returned", phase == 1 && end == 2 && original.equals(settled.node) ? 1 : 0);

@@ -12,10 +12,10 @@ from urllib.parse import urlencode, quote
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-from fixtures import selected
+from fixtures import transfer_fixture
 
 DRIVE = "https://www.googleapis.com/drive/v3/files"
-PIN = selected()
+PIN = transfer_fixture()
 CERT = "75e7f7ec88f61c0b35114ec6c63f1c45d20fb7ca733c4a6abb481ad7d72d6ff7"
 
 
@@ -26,6 +26,8 @@ def require(condition):
 
 def fetch(path):
     token = os.environ["DRIVE_TOKEN"]
+    require(bool(PIN.name))
+
     def open_drive(url):
         request = Request(url)
         request.add_unredirected_header("Authorization", "Bearer " + token)
@@ -74,8 +76,11 @@ def verify(path, sdk):
     require(certs == [CERT] and re.search(r"^Verified using v3 scheme [^\n]*: true$", sign, re.M))
     print(f"PASS {PIN.label} v3 signature and certificate", flush=True)
     badging = output([build_tools / "aapt", "dump", "badging", path])
-    require(re.search(r"^package: name='com\.apple\.android\.music' versionCode='1614' versionName='7\.0\.0'", badging, re.M))
+    expected = f"package: name='com.apple.android.music' versionCode='{PIN.version_code}' versionName='{PIN.version_name}'"
+    require(any(line.startswith(expected) for line in badging.splitlines()))
     require(re.search(r"^leanback-launchable-activity: name='[\w.$]+'", badging, re.M))
+    manifest = output([build_tools / "aapt", "dump", "xmltree", path, "AndroidManifest.xml"])
+    require(re.search(r'android:sharedUserId\(0x0101000b\)="com\.apple\.android"', manifest))
     with ZipFile(path) as apk:
         libraries = [name for name in apk.namelist() if name.startswith("lib/") and name.endswith(".so")]
         require(len(libraries) == len(set(libraries)) == 25)
@@ -84,7 +89,7 @@ def verify(path, sdk):
             with apk.open(name) as library:
                 elf = library.read(20)
             require(elf[:6] == b"\x7fELF\x01\x01" and elf[18:20] == b"\x28\x00")
-    print(f"PASS {PIN.label} package, version 7.0.0/1614, Leanback declaration and 25 ARMv7 libraries", flush=True)
+    print(f"PASS {PIN.label} package, version {PIN.version_name}/{PIN.version_code}, shared UID, Leanback and 25 ARMv7 libraries", flush=True)
 
 
 def main():

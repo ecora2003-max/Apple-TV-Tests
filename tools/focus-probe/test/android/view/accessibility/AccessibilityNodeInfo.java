@@ -7,29 +7,41 @@ public class AccessibilityNodeInfo {
     public boolean focus,shown=true,enabled=true,focusable=true,fresh=true;
     public AccessibilityNodeInfo direct;
     public List<AccessibilityNodeInfo> child=new ArrayList<>();
-    public boolean risky;
+    public boolean risky,clickable,longClickable,scrollable,editable,checkable;
+    public String kind="android.view.View";
     public CharSequence getClassName() {
-        return "android.view.View";
+        return kind;
+    }
+    public boolean isClickable() {
+        return clickable;
+    }
+    public boolean isLongClickable() {
+        return longClickable;
+    }
+    public boolean isScrollable() {
+        return scrollable;
     }
     public boolean isEditable() {
-        return false;
+        return editable;
     }
     public boolean isPassword() {
         return risky;
     }
     public boolean isCheckable() {
-        return false;
+        return checkable;
     }
     public static class RangeInfo {
     }
+    public RangeInfo range;
     public RangeInfo getRangeInfo() {
-        return null;
+        return range;
     }
     public static class AccessibilityAction {
-        public static final AccessibilityAction ACTION_PASTE=new AccessibilityAction(),ACTION_SET_TEXT=new AccessibilityAction(),ACTION_SET_PROGRESS=new AccessibilityAction();
+        public static final AccessibilityAction ACTION_PASTE=new AccessibilityAction(),ACTION_SET_TEXT=new AccessibilityAction(),ACTION_SET_PROGRESS=new AccessibilityAction(),ACTION_ACCESSIBILITY_FOCUS=new AccessibilityAction(),ACTION_CLEAR_ACCESSIBILITY_FOCUS=new AccessibilityAction(),ACTION_SHOW_ON_SCREEN=new AccessibilityAction();
     }
+    public List<AccessibilityAction> actions=new ArrayList<>();
     public List<AccessibilityAction> getActionList() {
-        return new ArrayList<>();
+        return actions;
     }
     public int getWindowId() {
         return id;

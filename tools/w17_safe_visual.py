@@ -50,6 +50,8 @@ LIMITS = {
     **{key + "_native_end": 5 for key in KEYS},
     **{key + "_native_method": 2 for key in KEYS}, **{key + "_native_tries": 6 for key in KEYS},
     **{key + "_native_post_reason": 19 for key in KEYS},
+    "risk_phase": 4, "risk_mask": 2047, "risk_relation": 31, "risk_complete": 1,
+    "risk_count": 256, "risk_setprogress_enabled": 256, "risk_enabled": 256, "risk_focusable": 256, "risk_clickable": 256,
     "first_focus_has_resource": 1, "first_focus_has_label": 1, "first_focus_clickable": 1,
     "first_focus_class": 12, "initial_xml_attempts": 2,
     "gdpr_text_signature": 1, "first_candidate_list_changed": 1,
@@ -284,6 +286,7 @@ def packets(raw):
     result, fields = {}, {}
     limits = {"source": (1, 19), "method": (0, 2), "attempts": (0, 6), "end_reason": (0, 19),
               "end": (0, 4), "from_ns": (1, 2**63-1), "after_ns": (1, 2**63-1), "returned": (0, 1)}
+    limits.update({key: (0, bound) for key, bound in LIMITS.items() if key.startswith("risk_")})
     for line in raw.splitlines():
         value = re.fullmatch(rb"INSTRUMENTATION_STATUS: (\w+)=([0-9]{1,19})", line)
         if value:
@@ -366,6 +369,9 @@ def observe_pair(tv, visual, identity, recorder_active, report):
         if packet is None and index == 1 and not sent[1]:
             continue
         packet = packet or {}
+        for field in LIMITS:
+            if field.startswith("risk_") and field in packet:
+                report[field] = packet[field]
         report[key + "_native_method"] = packet.get("method", 0)
         report[key + "_native_tries"] = packet.get("attempts", 0)
         report[key + "_native_post_reason"] = packet.get("end_reason", 0)

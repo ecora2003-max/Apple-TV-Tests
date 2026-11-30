@@ -14,6 +14,29 @@ public class ResolverChecks {
         if(code.getInt(result)!=reason||kind.getInt(result)!=method)throw new AssertionError("check "+count+" expected "+reason+"/"+method+" got "+code.getInt(result)+"/"+kind.getInt(result));
         count++;
     }
+    static void risk(UiAutomation ui,int mask,int relation,int complete,int adjustable) throws Exception {
+        Class<?> cls=Class.forName("tv.applemusic.checks.focus.FocusProbe");
+        Method fn=cls.getDeclaredMethod("focus",UiAutomation.class);
+        fn.setAccessible(true);
+        Object result=fn.invoke(null,ui);
+        Field risks=result.getClass().getDeclaredField("risks");
+        risks.setAccessible(true);
+        Object data=risks.get(result);
+        int[] expected= {
+            mask,relation,complete,adjustable
+        }
+        ;
+        String[] fields= {
+            "mask","relation","complete","adjustable"
+        }
+        ;
+        for(int i=0;i<fields.length;i++) {
+            Field value=data.getClass().getDeclaredField(fields[i]);
+            value.setAccessible(true);
+            if(value.getInt(data)!=expected[i])throw new AssertionError(fields[i]+" expected "+expected[i]+" got "+value.getInt(data));
+        }
+        count++;
+    }
     public static void main(String[] unused) throws Exception {
         UiAutomation u=new UiAutomation();
         verify(u,7,0);
@@ -72,6 +95,51 @@ public class ResolverChecks {
         w.id=9;
         u.wins.add(new AccessibilityWindowInfo());
         verify(u,16,0);
+        u.wins.clear();
+        u.root=root;
+        two.kind="android.widget.ProgressBar";
+        two.range=new AccessibilityNodeInfo.RangeInfo();
+        two.focusable=false;
+        risk(u,16,8,1,0);
+        two.focusable=true;
+        risk(u,128,8,1,0);
+        two.focusable=false;
+        two.actions.add(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
+        risk(u,1024,8,1,1);
+        two.enabled=false;
+        risk(u,1024,8,1,0);
+        two.enabled=true;
+        two.kind="android.widget.SeekBar";
+        risk(u,1056,8,1,1);
+        two.actions.clear();
+        two.range=null;
+        two.kind="android.webkit.WebView";
+        risk(u,4,8,1,0);
+        two.kind="android.widget.Spinner";
+        risk(u,64,8,1,0);
+        two.kind="android.view.View";
+        two.checkable=true;
+        risk(u,8,8,1,0);
+        two.checkable=false;
+        two.editable=true;
+        risk(u,2,8,1,0);
+        two.editable=false;
+        two.actions.add(AccessibilityNodeInfo.AccessibilityAction.ACTION_PASTE);
+        two.actions.add(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
+        risk(u,768,8,1,0);
+        two.actions.clear();
+        one.risky=true;
+        risk(u,1,1,1,0);
+        one.risky=false;
+        root.risky=true;
+        risk(u,1,2,1,0);
+        root.risky=false;
+        root.child.remove(two);
+        one.child.add(two);
+        two.risky=true;
+        risk(u,1,4,1,0);
+        two.child.add(null);
+        risk(u,1,16,0,0);
         System.out.println(count+" production resolver checks passed on host");
     }
 }

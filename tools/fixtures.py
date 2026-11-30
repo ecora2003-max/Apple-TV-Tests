@@ -10,7 +10,9 @@ class Fixture:
     name: str
     size: int
     sha256: str
-    source: str
+    source: str | None
+    version_code: str = "1614"
+    version_name: str = "7.0.0"
 
 
 FIXTURES = {
@@ -25,6 +27,15 @@ FIXTURES = {
                    "f9e4fb7c21429c8f6434608f6809fbfd6d1e8689"),
 }
 
+UPGRADE_FIXTURES = {
+    "baseline": Fixture("TV.7", "Apple Music TV.7.apk", 97_950_913,
+                        "c6d4ed4c5fc0b5aabf62a773112b25d35a1658147506e95fcb1b085a09bf8259",
+                        None, "1621", "7.0.0-TV.7"),
+    "upgrade": Fixture("U19", "Apple Music TV U19.apk", 94_958_056,
+                       "2dc8fef669c7f8b7db5aa6e5c0a709028fd33ce56c6d75b9c0a0c670d3780beb",
+                       None, "1622", "7.0.0"),
+}
+
 
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
@@ -32,6 +43,15 @@ def selected():
         return FIXTURES[key]
     except KeyError:
         raise ValueError("unsupported fixture selector") from None
+
+
+def transfer_fixture():
+    role = os.environ.get("TV_UPGRADE_ROLE")
+    if role is None:
+        return selected()
+    if os.environ.get("TV_FIXTURE") != "W19" or role not in UPGRADE_FIXTURES:
+        raise ValueError("unsupported upgrade role")
+    return UPGRADE_FIXTURES[role]
 
 
 if __name__ == "__main__":
