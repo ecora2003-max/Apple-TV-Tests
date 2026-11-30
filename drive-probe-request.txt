@@ -1,2 +1,2 @@
-observe-focus=U23
-Read passive native focus subtype from the exact verified U23 fixture; no input.
+upgrade=U23-U24
+Verify exact signed fixture upgrade and package-manager/app-start continuity; no navigation input.
