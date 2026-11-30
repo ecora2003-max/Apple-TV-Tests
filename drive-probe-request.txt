@@ -1,2 +1,2 @@
-calibrate-right=U19
-Request: one guarded Right on the signed U19 initial focus with private rendered-frame analysis.
+calibrate-right=U21
+Request: compare the same fresh guarded Right and rendered-frame analysis on U21 after the U19 slot.
