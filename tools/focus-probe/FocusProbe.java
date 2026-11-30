@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -22,12 +23,14 @@ public final class FocusProbe extends Instrumentation {
     private String nonce;
     private String expected;
     private boolean survey;
+    private boolean calibration;
 
     @Override public void onCreate(Bundle input) {
         super.onCreate(input);
         nonce = input.getString("nonce", "");
         expected = input.getString("expected", "");
         survey = "1".equals(input.getString("survey", ""));
+        calibration = "1".equals(input.getString("calibration", ""));
         start();
     }
 
@@ -72,6 +75,7 @@ public final class FocusProbe extends Instrumentation {
         final int method;
         boolean complete;
         RiskSummary risks;
+        Map<AccessibilityNodeInfo, Rect> bounds;
         Found(AccessibilityNodeInfo node, int reason, int method) {
             this.node = node;
             this.reason = reason;
@@ -116,6 +120,33 @@ public final class FocusProbe extends Instrumentation {
             return false;
         }
 
+        void relate(boolean full, AccessibilityNodeInfo focused,
+                    Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
+            complete = full ? 1 : 0;
+            for (AccessibilityNodeInfo n : nodes) {
+                relation |= !full || focused == null ? 16 : relationTo(n, focused, parents);
+            }
+        }
+
+        int relationTo(AccessibilityNodeInfo n, AccessibilityNodeInfo focused,
+                       Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
+            return n.equals(focused) ? 1 : above(n, focused, parents) ? 2 :
+                above(focused, n, parents) ? 4 : 8;
+        }
+
+        boolean blocks(AccessibilityNodeInfo focused, Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
+            for (AccessibilityNodeInfo n : nodes) {
+                int bits = hazardMask(n);
+                // An editable or embedded web surface can own the whole app's key dispatch.
+                if ((bits & (1 | 2 | 4 | 256 | 512)) != 0) return true;
+                // A passive progress indicator cannot consume a direction. Active widgets
+                // matter if they are the source or share its parent/child path.
+                if (n.isVisibleToUser() && n.isEnabled() && (bits & ~16) != 0 &&
+                        relationTo(n, focused, parents) != 8) return true;
+            }
+            return false;
+        }
+
         Found reject(int fallback, boolean full, AccessibilityNodeInfo focused,
                      Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
             if (nodes.isEmpty()) {
@@ -123,15 +154,7 @@ public final class FocusProbe extends Instrumentation {
                 result.complete = full;
                 return result;
             }
-            complete = full ? 1 : 0;
-            if (full && focused != null) {
-                for (AccessibilityNodeInfo n : nodes) {
-                    relation |= n.equals(focused) ? 1 : above(n, focused, parents) ? 2 :
-                        above(focused, n, parents) ? 4 : 8;
-                }
-            } else {
-                relation = 16;
-            }
+            relate(full, focused, parents);
             Found result = missing(19);
             result.complete = full;
             result.risks = this;
@@ -152,20 +175,28 @@ public final class FocusProbe extends Instrumentation {
     }
 
     private static Found focus(UiAutomation ui) {
+        return focus(ui, false);
+    }
+
+    private static Found focus(UiAutomation ui, boolean calibration) {
         boolean fresh = ui.clearCache();
         AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-        if (root == null) {
-            // Only the currently active AND focused application window may stand in for a delayed root.
+        if (root == null || calibration) {
+            // Calibrated directions require a uniquely active and focused application window.
             AccessibilityWindowInfo only = null;
             for (AccessibilityWindowInfo window : ui.getWindows()) {
+                if (calibration && window.isFocused() &&
+                        (!window.isActive() || window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION)) {
+                    return missing(16);
+                }
                 if (window.isActive() && window.isFocused() &&
-                    window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
                     if (only != null) return missing(16);
                     only = window;
                 }
             }
             if (only == null) return missing(7);
-            root = only.getRoot();
+            if (root == null) root = only.getRoot();
             if (root == null) return missing(7);
             if (root.getWindowId() != only.getId()) return missing(12);
         }
@@ -179,6 +210,7 @@ public final class FocusProbe extends Instrumentation {
         ArrayDeque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
         HashSet<AccessibilityNodeInfo> seen = new HashSet<>();
         Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents = new HashMap<>();
+        Map<AccessibilityNodeInfo, Rect> bounds = calibration ? new HashMap<>() : null;
         RiskSummary risks = new RiskSummary();
         pending.add(root);
         AccessibilityNodeInfo unique = null;
@@ -191,6 +223,11 @@ public final class FocusProbe extends Instrumentation {
                 return risks.reject(12, false, null, parents);
             }
             risks.record(node, hazardMask(node));
+            if (bounds != null && node.isVisibleToUser()) {
+                Rect area = new Rect();
+                node.getBoundsInScreen(area);
+                bounds.put(node, area);
+            }
             if (node.isFocused()) {
                 if (unique != null) return risks.reject(13, false, null, parents);
                 unique = node;
@@ -204,16 +241,27 @@ public final class FocusProbe extends Instrumentation {
                 pending.addLast(child);
             }
         }
-        if (unique == null) return risks.reject(9, true, null, parents);
-        if (direct != null && !direct.equals(unique)) return risks.reject(15, true, null, parents);
+        if (unique == null) return calibration ? missing(9) : risks.reject(9, true, null, parents);
+        if (direct != null && !direct.equals(unique)) {
+            return calibration ? missing(15) : risks.reject(15, true, null, parents);
+        }
         Found checked = verified(unique, window, direct == null ? 2 : 1);
-        if (risks.mask != 0) return risks.reject(19, true, checked.node, parents);
+        if (calibration && checked.node == null) return checked;
+        if (risks.mask != 0) {
+            if (!calibration) {
+                return risks.reject(19, true, checked.node, parents);
+            }
+            risks.relate(true, checked.node, parents);
+            if (risks.blocks(checked.node, parents)) checked = new Found(checked.node, 19, checked.method);
+            checked.risks = risks;
+        }
         checked.complete = true;
+        checked.bounds = bounds;
         return checked;
     }
 
-    // Bit labels are fixed and exclusively diagnostic. Every bit, including passive ProgressBar,
-    // still disqualifies the entire window for a directional event.
+    // The historical passive probe reports every bit. Calibration evaluates the focused
+    // dispatch branch separately in RiskSummary.blocks.
     private static int hazardMask(AccessibilityNodeInfo n) {
         String cls = value(n.getClassName());
         String simple = cls.substring(cls.lastIndexOf('.') + 1);
@@ -252,25 +300,35 @@ public final class FocusProbe extends Instrumentation {
         int attempts = 0;
         do {
             attempts++;
-            first = focus(ui);
+            first = focus(ui, calibration);
             if (first.node != null || (first.reason != 7 && first.reason != 9 && first.reason != 14) ||
                 attempts == 6 || SystemClock.elapsedRealtime() >= until) break;
             SystemClock.sleep(140);
         } while (true);
         number(packet, "attempts", attempts);
         number(packet, "method", first.method);
-        if (first.node == null) return first;
+        if (first.node == null || first.reason != 5) return first;
         if (!ordinary(first.node)) return missing(3);
-        if (prior == null && !expected.equals(digest(first.node))) return missing(4);
+        if (!calibration && prior == null && !expected.equals(digest(first.node))) return missing(4);
         if (prior != null && !prior.equals(first.node)) return missing(6);
         for (int i = 0; i < 2; i++) {
             SystemClock.sleep(140);
-            Found next = focus(ui);
-            if (next.node == null) return next;
+            Found next = focus(ui, calibration);
+            if (next.node == null || next.reason != 5) return next;
             if (!first.node.equals(next.node) || !ordinary(next.node) ||
-                (prior == null && !expected.equals(digest(next.node)))) return missing(6);
+                (!calibration && prior == null && !expected.equals(digest(next.node)))) return missing(6);
+            first = next;
         }
         return first;
+    }
+
+    private static void bounds(Bundle packet, String prefix, Found state, AccessibilityNodeInfo node) {
+        Rect area = state.bounds == null ? null : state.bounds.get(node);
+        if (area == null) return;
+        number(packet, prefix + "_left", area.left);
+        number(packet, prefix + "_top", area.top);
+        number(packet, prefix + "_right", area.right);
+        number(packet, prefix + "_bottom", area.bottom);
     }
 
     private UiAutomation observer() {
@@ -315,48 +373,56 @@ public final class FocusProbe extends Instrumentation {
         }
         int phase = 0;
         try {
-            if (!nonce.matches("[a-f0-9]{32}") || !expected.matches("[a-f0-9]{64}")) {
+            if (!calibration && (!nonce.matches("[a-f0-9]{32}") || !expected.matches("[a-f0-9]{64}"))) {
                 throw new IllegalArgumentException();
             }
             UiAutomation ui = observer();
-            AccessibilityNodeInfo original = null, previousAfter = null;
-            // The exact same read-only connection and original native node survive the whole pair.
-            for (phase = 0; phase < 2; phase++) {
+            AccessibilityNodeInfo pairOrigin = null, previousAfter = null;
+            int stages = calibration ? 4 : 2;
+            // One read-only connection preserves native node identity across successive observations.
+            for (phase = 0; phase < stages; phase++) {
                 Bundle packet = new Bundle();
                 Found source = confirmed(ui, previousAfter, packet);
                 number(packet, "source", source.reason);
-                if (source.node == null) {
+                if (source.node == null || source.reason != 5) {
                     if (source.risks != null) source.risks.write(packet, 1 + phase * 2);
                     sendStatus(20 + phase, packet);
                     break;
                 }
-                if (phase == 0) original = source.node;
+                if (phase % 2 == 0) pairOrigin = source.node;
+                if (calibration && source.risks != null) source.risks.write(packet, 1 + phase * 2);
                 number(packet, "from_ns", SystemClock.elapsedRealtimeNanos());
                 sendStatus(10 + phase, packet);
                 SystemClock.sleep(2200);
                 number(packet, "after_ns", SystemClock.elapsedRealtimeNanos());
-                Found after = focus(ui);
+                Found after = focus(ui, calibration);
                 SystemClock.sleep(160);
-                Found settled = focus(ui);
-                int reason = after.node == null ? after.reason : settled.node == null ? settled.reason : 0;
-                int end = reason != 0 ? 3 :
+                Found settled = focus(ui, calibration);
+                int reason = after.reason != 5 ? after.reason : settled.reason != 5 ? settled.reason : 0;
+                int end = after.node == null || settled.node == null ? 3 :
                     source.node.getWindowId() != after.node.getWindowId() ||
-                    !after.node.equals(settled.node) || !ordinary(settled.node) ? 4 :
+                    !after.node.equals(settled.node) || (reason == 0 && !ordinary(settled.node)) ? 4 :
                     source.node.equals(after.node) ? 1 : 2;
                 RiskSummary postRisks = after.risks != null ? after.risks : settled.risks;
                 if (postRisks != null) postRisks.write(packet, 2 + phase * 2);
                 number(packet, "end", end);
                 number(packet, "end_reason", reason);
-                number(packet, "returned", phase == 1 && end == 2 && original.equals(settled.node) ? 1 : 0);
+                number(packet, "returned", phase % 2 == 1 && end == 2 && pairOrigin.equals(settled.node) ? 1 : 0);
+                if (calibration && (end == 1 || end == 2)) {
+                    bounds(packet, "source_before", source, source.node);
+                    bounds(packet, "source_after", settled, source.node);
+                    bounds(packet, "target_before", source, settled.node);
+                    bounds(packet, "target_after", settled, settled.node);
+                }
                 sendStatus(20 + phase, packet);
-                if (end != 2) break;
+                if (reason != 0 || (end != 2 && (!calibration || end != 1))) break;
                 previousAfter = settled.node;
             }
             finish(Activity.RESULT_OK, new Bundle());
         } catch (RuntimeException unavailable) {
             Bundle failure = new Bundle();
             number(failure, "source", 1);
-            sendStatus(20 + Math.min(phase, 1), failure);
+            sendStatus(20 + Math.min(phase, calibration ? 3 : 1), failure);
             finish(Activity.RESULT_CANCELED, new Bundle());
         } catch (Exception unavailable) {
             finish(Activity.RESULT_CANCELED, new Bundle());

@@ -81,7 +81,8 @@ def run_visual(harness, tv, component, source, private, result):
     with (tv.out / "visual-debug.log").open("wb") as debug:
         completed = subprocess.run(
             [sys.executable, "-B", str(script), "--serial", SERIAL, "--component", component,
-             "--report", str(report_path)],
+             "--report", str(report_path),
+             *(["--calibrate"] if os.environ.get("TV_MODE") == "calibrate" else [])],
             stdout=debug, stderr=subprocess.STDOUT, env=env, timeout=250, check=False,
         )
     result["visual"] = public_report(report_path)
@@ -104,7 +105,9 @@ def device_run(harness, source, private, out, result):
     harness.require(harness.file_hash(args.apk) == PIN.sha256, "fixture identity mismatch")
     badging = harness.decoded(harness.command([args.aapt, "dump", "badging", str(args.apk)]).stdout)
     component = harness.leanback_component(badging, harness.PACKAGE)
-    harness.require(re.search(r"^package: name='com\.apple\.android\.music' versionCode='1614' versionName='7\.0\.0'", badging, re.M), "unexpected version")
+    version = r"^package: name='com\.apple\.android\.music' versionCode='" + re.escape(PIN.version_code) + (
+        "' versionName='" + re.escape(PIN.version_name) + "'")
+    harness.require(re.search(version, badging, re.M), "unexpected version")
     result["stage"] = "lock"
     with harness.exclusive(SERIAL):
         try:

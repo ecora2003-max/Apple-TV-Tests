@@ -11,12 +11,14 @@ on:
           - W17
           - W18
           - W19
+          - U19
       mode:
         description: Runtime, in-place upgrade or disposable synthetic transfer test
         type: choice
         default: runtime
         options:
           - runtime
+          - calibrate
           - upgrade
           - synthetic-return
 
@@ -30,11 +32,12 @@ concurrency:
 
 jobs:
   probe:
-    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && (inputs.mode == 'runtime' || (inputs.mode == 'upgrade' && inputs.fixture == 'W19'))
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && ((inputs.mode == 'runtime' && inputs.fixture != 'U19') || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'W19')) || (inputs.mode == 'upgrade' && inputs.fixture == 'W19'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       TV_FIXTURE: ${{ inputs.fixture }}
+      TV_MODE: ${{ inputs.mode }}
     steps:
       - name: Checkout trusted test workflow
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -87,6 +90,7 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           sudo apt-get update -qq
           sudo apt-get install -y -qq libpulse0 libnss3 libx11-6 libx11-xcb1 libxcb1 libxkbcommon0 libgl1 libegl1 ffmpeg python3-numpy
+          python3 -B tools/test_focus_calibration.py
           sdkmanager --install 'platform-tools' 'emulator' 'platforms;android-34' 'build-tools;35.0.0' 'ndk;27.3.13750724' "$TV_IMAGE"
           "$ANDROID_HOME/emulator/emulator" -accel-check
           printf 'no\n' | avdmanager create avd --name apple-tv-private --package "$TV_IMAGE" --device tv_1080p
@@ -107,13 +111,13 @@ jobs:
           export_environment_variables: false
 
       - name: Retrieve exactly one reviewed fixture
-        if: inputs.mode == 'runtime'
+        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate'
         env:
           DRIVE_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: python3 -B tools/fixture.py fetch "$RUNNER_TEMP/w17-private/fixture.apk"
 
       - name: Verify signed fixture bytes, signer, package, Leanback and ELF ABI
-        if: inputs.mode == 'runtime'
+        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate'
         run: python3 -B tools/fixture.py verify "$RUNNER_TEMP/w17-private/fixture.apk"
 
       - name: Fetch and verify the pinned TV.7 and U19 package pair
@@ -134,7 +138,7 @@ jobs:
           python3 -B tools/upgrade.py "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/w17-private"
 
       - name: Run exclusive Android TV checks
-        if: inputs.mode == 'runtime'
+        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate'
         run: |
           umask 077
           python3 -B tools/runtime.py "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/w17-private"

@@ -1,4 +1,5 @@
 package android.view.accessibility;
+import android.graphics.Rect;
 import java.util.*;
 public class AccessibilityNodeInfo {
     public static final int FOCUS_INPUT=1;
@@ -72,5 +73,9 @@ public class AccessibilityNodeInfo {
     }
     public int getChildCount() {
         return child.size();
+    }
+    public void getBoundsInScreen(Rect bounds) {
+        bounds.right = 24;
+        bounds.bottom = 16;
     }
 }

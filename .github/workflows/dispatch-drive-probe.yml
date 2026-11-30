@@ -24,6 +24,8 @@ jobs:
             "Request: synthetic return slot only") mode=synthetic-return ;;
             "fixture=W18") fixture=W18 ;;
             "fixture=W19") fixture=W19 ;;
+            "calibrate=W19") mode=calibrate; fixture=W19 ;;
+            "calibrate=U19") mode=calibrate; fixture=U19 ;;
             "upgrade=TV7-U19") mode=upgrade; fixture=W19 ;;
             "fixture=W17"|"Request: "*) ;;
             *) echo "Unrecognized test request"; exit 1 ;;

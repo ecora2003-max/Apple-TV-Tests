@@ -4,10 +4,13 @@ import java.lang.reflect.*;
 public class ResolverChecks {
     static int count;
     static void verify(UiAutomation ui,int reason,int method) throws Exception {
+        verify(ui,reason,method,false);
+    }
+    static void verify(UiAutomation ui,int reason,int method,boolean calibration) throws Exception {
         Class<?> cls=Class.forName("tv.applemusic.checks.focus.FocusProbe");
-        Method fn=cls.getDeclaredMethod("focus",UiAutomation.class);
+        Method fn=cls.getDeclaredMethod("focus",UiAutomation.class,Boolean.TYPE);
         fn.setAccessible(true);
-        Object result=fn.invoke(null,ui);
+        Object result=fn.invoke(null,ui,calibration);
         Field code=result.getClass().getDeclaredField("reason"),kind=result.getClass().getDeclaredField("method");
         code.setAccessible(true);
         kind.setAccessible(true);
@@ -140,6 +143,41 @@ public class ResolverChecks {
         risk(u,1,4,1,0);
         two.child.add(null);
         risk(u,1,16,0,0);
+        two.child.clear();
+        two.risky=false;
+        one.child.clear();
+        root.child.add(two);
+        verify(u,7,0,true);
+        u.wins.add(w);
+        w.root=root;
+        two.kind="android.widget.SeekBar";
+        two.actions.add(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
+        two.focusable=true;
+        verify(u,5,2,true);
+        one.focus=false;
+        two.focus=true;
+        verify(u,19,2,true);
+        one.focus=true;
+        two.focus=false;
+        root.child.remove(two);
+        one.child.add(two);
+        verify(u,19,2,true);
+        one.child.clear();
+        root.child.add(two);
+        two.kind="android.webkit.WebView";
+        two.actions.clear();
+        verify(u,19,2,true);
+        two.kind="android.widget.EditText";
+        verify(u,19,2,true);
+        two.kind="android.view.View";
+        one.focus=false;
+        verify(u,9,0,true);
+        one.focus=true;
+        w.type=2;
+        verify(u,16,0,true);
+        w.type=1;
+        w.id=42;
+        verify(u,12,0,true);
         System.out.println(count+" production resolver checks passed on host");
     }
 }

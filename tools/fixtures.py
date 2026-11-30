@@ -33,12 +33,14 @@ UPGRADE_FIXTURES = {
                         None, "1621", "7.0.0-TV.7"),
     "upgrade": Fixture("U19", "Apple Music TV U19.apk", 94_958_056,
                        "2dc8fef669c7f8b7db5aa6e5c0a709028fd33ce56c6d75b9c0a0c670d3780beb",
-                       None, "1622", "7.0.0"),
+                       FIXTURES["W19"].source, "1622", "7.0.0"),
 }
 
 
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
+    if key == "U19" and os.environ.get("TV_MODE") == "calibrate":
+        return UPGRADE_FIXTURES["upgrade"]
     try:
         return FIXTURES[key]
     except KeyError:
