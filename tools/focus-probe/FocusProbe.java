@@ -20,11 +20,13 @@ import java.security.MessageDigest;
 /** Read-only observer. It never invokes a UI action, injects an event or starts an Activity. */
 public final class FocusProbe extends Instrumentation {
     private static final String PACKAGE = "com.apple.android.music";
+    private static final int WIDE_TOP = 11;
     private String nonce;
     private String expected;
     private boolean survey;
     private boolean calibration;
     private boolean rightOnly;
+    private boolean endpoints;
 
     @Override public void onCreate(Bundle input) {
         super.onCreate(input);
@@ -32,7 +34,8 @@ public final class FocusProbe extends Instrumentation {
         expected = input.getString("expected", "");
         survey = "1".equals(input.getString("survey", ""));
         String plan = input.getString("calibration", "");
-        rightOnly = "2".equals(plan);
+        endpoints = "3".equals(plan);
+        rightOnly = "2".equals(plan) || endpoints;
         calibration = "1".equals(plan) || rightOnly;
         start();
     }
@@ -268,21 +271,26 @@ public final class FocusProbe extends Instrumentation {
     private static int focusRegion(AccessibilityNodeInfo node,
                                    Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
         int nearest = 0;
+        boolean top = false, bottom = false;
         while (node != null) {
             String resource = value(node.getViewIdResourceName());
             int area = resourceRegion(resource);
             if (area == 7) return area;
+            top |= area == WIDE_TOP;
+            bottom |= area == 1;
             if (nearest == 0) nearest = area;
             node = parents.get(node);
         }
-        return nearest;
+        if (top && bottom) return 0;
+        return top ? WIDE_TOP : nearest;
     }
 
     private static int resourceRegion(String resource) {
         String prefix = PACKAGE + ":id/";
         if (!resource.startsWith(prefix)) return 0;
         switch (resource.substring(prefix.length())) {
-            case "top_nav_tabs": case "bottom_navigation": case "bottom_navigation_tabs_frame":
+            case "top_nav_tabs": return WIDE_TOP;
+            case "bottom_navigation": case "bottom_navigation_tabs_frame":
             case "bottom_nav_view": case "bottom_navigation_root_flat":
             case "bottom_navigation_root_stacked": return 1;
             case "top_level_home_page": return 2;
@@ -336,6 +344,7 @@ public final class FocusProbe extends Instrumentation {
     }
 
     private Found confirmed(UiAutomation ui, AccessibilityNodeInfo prior, Bundle packet) throws Exception {
+        if (endpoints) return confirmedTopSource(ui, prior, packet);
         long until = SystemClock.elapsedRealtime() + 1800;
         Found first;
         int attempts = 0;
@@ -370,6 +379,69 @@ public final class FocusProbe extends Instrumentation {
         number(packet, prefix + "_top", area.top);
         number(packet, prefix + "_right", area.right);
         number(packet, prefix + "_bottom", area.bottom);
+    }
+
+    private static boolean exactTop(Found candidate, int window) {
+        return candidate.reason == 5 && candidate.node != null && candidate.method == 1 &&
+            candidate.node.getWindowId() == window && candidate.region == WIDE_TOP && ordinary(candidate.node);
+    }
+
+    private static Found confirmedTopSource(UiAutomation ui, AccessibilityNodeInfo prior, Bundle packet) {
+        Found previous = null, latest = null;
+        int matches = 0, conflicts = 0;
+        String conflictField = prior == null ? "source_conflicts" : "refresh_conflicts";
+        for (int attempt = 1; attempt <= 6; attempt++) {
+            if (attempt != 1) SystemClock.sleep(180);
+            latest = focus(ui, true);
+            number(packet, "attempts", attempt);
+            number(packet, "method", latest.method);
+            if (latest.reason == 15) conflicts++;
+            number(packet, conflictField, conflicts);
+            if (latest.node != null && latest.reason == 5) {
+                if (!exactTop(latest, latest.node.getWindowId())) return latest;
+                if (prior != null && !prior.equals(latest.node)) return missing(6);
+                matches = previous != null && previous.node.equals(latest.node) ? matches + 1 : 1;
+                previous = latest;
+                if (matches == 3) return latest;
+            } else if (latest.reason == 7 || latest.reason == 9 || latest.reason == 14 || latest.reason == 15 ||
+                       latest.reason == 18) {
+                matches = 0;
+                previous = null;
+            } else {
+                return latest;
+            }
+        }
+        return latest.reason == 5 ? missing(6) : latest;
+    }
+
+    private static void captureStatus(Instrumentation observer, int code) {
+        Bundle capture = new Bundle();
+        number(capture, "capture_ns", SystemClock.elapsedRealtimeNanos());
+        observer.sendStatus(code, capture);
+        SystemClock.sleep(2200);
+    }
+
+    private static Found settledTop(UiAutomation ui, int window, Bundle packet) {
+        Found previous = null, latest = null;
+        int matches = 0, disagreements = 0, hidden = 0;
+        for (int i = 0; i < 7; i++) {
+            if (i != 0) SystemClock.sleep(180);
+            latest = focus(ui, true);
+            if (latest.reason == 15) disagreements++;
+            if (latest.reason == 18) hidden++;
+            if (exactTop(latest, window)) {
+                matches = previous != null && previous.node.equals(latest.node) ? matches + 1 : 1;
+                previous = latest;
+                if (matches == 3) break;
+            } else {
+                previous = null;
+                matches = 0;
+            }
+        }
+        number(packet, "extended_conflicts", disagreements);
+        number(packet, "extended_hidden", hidden);
+        if (matches == 3) return latest;
+        return latest.reason == 5 ? missing(6) : latest;
     }
 
     private UiAutomation observer() {
@@ -436,15 +508,45 @@ public final class FocusProbe extends Instrumentation {
                     sendStatus(20 + phase, packet);
                     break;
                 }
+                if (endpoints) {
+                    number(packet, "source_region", source.region);
+                    if (!exactTop(source, source.node.getWindowId())) {
+                        number(packet, "source", 4);
+                        sendStatus(20 + phase, packet);
+                        break;
+                    }
+                    captureStatus(this, 30);
+                    Found refreshed = confirmed(ui, source.node, packet);
+                    if (!exactTop(refreshed, source.node.getWindowId())) {
+                        number(packet, "source", refreshed.reason == 5 ? 4 : refreshed.reason);
+                        sendStatus(20 + phase, packet);
+                        break;
+                    }
+                    source = refreshed;
+                }
                 if (phase % 2 == 0) pairOrigin = source.node;
                 if (calibration && source.risks != null) source.risks.write(packet, 1 + phase * 2);
                 number(packet, "from_ns", SystemClock.elapsedRealtimeNanos());
                 sendStatus(10 + phase, packet);
                 SystemClock.sleep(2200);
                 number(packet, "after_ns", SystemClock.elapsedRealtimeNanos());
-                Found after = focus(ui, calibration);
-                SystemClock.sleep(160);
-                Found settled = focus(ui, calibration);
+                Found after;
+                Found settled;
+                if (endpoints) {
+                    int window = source.node.getWindowId();
+                    after = settledTop(ui, window, packet);
+                    settled = after;
+                    if (exactTop(after, window)) {
+                        captureStatus(this, 40);
+                        settled = focus(ui, true);
+                        number(packet, "capture_closed_ns", SystemClock.elapsedRealtimeNanos());
+                        if (settled.reason == 5 && !exactTop(settled, window)) settled = missing(6);
+                    }
+                } else {
+                    after = focus(ui, calibration);
+                    SystemClock.sleep(160);
+                    settled = focus(ui, calibration);
+                }
                 int reason = after.reason != 5 ? after.reason : settled.reason != 5 ? settled.reason : 0;
                 if (calibration && reason == 0 && (after.region == 7 || settled.region == 7)) reason = 19;
                 int end = after.node == null || settled.node == null ? 3 :
@@ -465,7 +567,8 @@ public final class FocusProbe extends Instrumentation {
                 if (calibration) {
                     number(packet, "source_region", source.region);
                     number(packet, "target_region", settled.region);
-                    number(packet, "hidden_samples", (after.reason == 18 ? 1 : 0) + (settled.reason == 18 ? 1 : 0));
+                    number(packet, "hidden_samples", (after.reason == 18 ? 1 : 0) +
+                           (settled != after && settled.reason == 18 ? 1 : 0));
                 }
                 sendStatus(20 + phase, packet);
                 if (reason != 0 || (end != 2 && (!calibration || end != 1))) break;

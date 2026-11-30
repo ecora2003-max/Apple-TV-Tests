@@ -156,7 +156,6 @@ def endpoint_stable(frames, begin, end, bounds):
 
 def rendered_scale(video, command, display, regions, steps, report):
     import numpy as np
-    from scale_estimator import estimate
 
     width, height = report.get("frame_width", 0), report.get("frame_height", 0)
     if width <= 0 or height <= 0 or width * height > 1920 * 1080 or width * 9 != height * 16:
@@ -173,16 +172,66 @@ def rendered_scale(video, command, display, regions, steps, report):
     frames = dict(zip(positions, np.frombuffer(pixels, dtype="uint8").reshape(len(positions), height, width, 3)))
     for direction, first, last, packet in steps:
         boxes = [region(packet, name, display, (width, height)) for name in regions]
-        fitted_scales = {role: estimate(frames[first], frames[last], before)
-                         for role, before in (("source", boxes[0]), ("target", boxes[2]))}
-        source = fitted_scales["source"]
-        target = fitted_scales["target"]
-        # A matching non-neutral expansion/shrinkage of both independent components
-        # may be a scene transform. Their pixels would not identify local focus scale.
-        if source and target and abs(source[0] - target[0]) <= 15 and abs(source[0] - 1000) > 15:
-            continue
-        for role, fitted in fitted_scales.items():
-            if fitted:
-                scale, score = fitted
-                report[f"{direction}_rendered_{role}_scale"] = scale
-                report[f"{direction}_rendered_{role}_score"] = score
+        for role, (scale, score) in local_scales(frames[first], frames[last], boxes).items():
+            report[f"{direction}_rendered_{role}_scale"] = scale
+            report[f"{direction}_rendered_{role}_score"] = score
+
+
+def local_scales(before, after, boxes):
+    from scale_estimator import estimate
+
+    scales = {role: estimate(before, after, bounds)
+              for role, bounds in (("source", boxes[0]), ("target", boxes[2]))}
+    source, target = scales["source"], scales["target"]
+    # A matching non-neutral scale for both independent regions could be a scene transform.
+    if source and target and abs(source[0] - target[0]) <= 15 and abs(source[0] - 1000) > 15:
+        return {}
+    return {role: fitted for role, fitted in scales.items() if fitted}
+
+
+def screenshot_metrics(command, private, display_raw, capture, report):
+    import numpy as np
+
+    display = screen_size(display_raw)
+    if display is None:
+        return
+    paths = []
+    records = capture["pre"] + capture["post"]
+    for index, (_, _, data) in enumerate(records):
+        if data[12:16] != b"IHDR":
+            return
+        dims = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        if dims != display or dims[0] * dims[1] > 1920 * 1080:
+            return
+        path = private / f"endpoint-{index}.png"
+        path.write_bytes(data)
+        paths.append(path)
+
+    def decode(path, resolution):
+        width, height = resolution
+        pixels = command([
+            "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-i", str(path),
+            "-vf", f"scale={width}:{height}:flags=area", "-frames:v", "1", "-threads", "1",
+            "-pix_fmt", "rgb24", "-an", "-f", "rawvideo", "pipe:1"
+        ], timeout=20).stdout
+        return np.frombuffer(pixels, dtype="uint8").reshape(height, width, 3)
+
+    frames = [decode(path, (W, H)) for path in paths]
+    report["right_capture_valid"] = 1
+    general = np.max(np.abs(frames[3].astype(np.int16) - frames[1].astype(np.int16)), axis=2)
+    report["right_screens_changed"] = int(np.mean(general >= 12) >= .01)
+    packet = capture["packet"]
+    if packet["end"] != 2:
+        return
+    regions = ("source_before", "source_after", "target_before", "target_after")
+    boxes = [region(packet, name, display) for name in regions]
+    metrics = dict(compare_pixels(frames[1], frames[3], boxes))
+    if not metrics.get("pixel_comparable") or not endpoint_stable(frames, 1, 3, boxes):
+        return
+    report["right_screen_comparable"] = 1
+    for name in ("focus_delta", "outside_delta", "focus_signal"):
+        report["right_screen_" + name] = metrics[name]
+    if metrics["outside_delta"] <= 8:
+        boxes = [region(packet, name, display, display) for name in regions]
+        for role, (scale, _) in local_scales(decode(paths[1], display), decode(paths[3], display), boxes).items():
+            report[f"right_screen_{role}_scale"] = scale

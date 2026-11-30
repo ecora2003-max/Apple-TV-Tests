@@ -191,10 +191,14 @@ public class ResolverChecks {
         verify(u,12,0,true);
         w.id=9;
         one.resource="com.apple.android.music:id/top_nav_tabs";
-        region(u,1);
+        region(u,11);
         root.resource="com.apple.android.music:id/privacy_layout";
         region(u,7);
         root.resource="other.package:id/privacy_layout";
+        region(u,11);
+        root.resource="com.apple.android.music:id/bottom_navigation";
+        region(u,0);
+        one.resource="";
         region(u,1);
         System.out.println(count+" production resolver checks passed on host");
     }

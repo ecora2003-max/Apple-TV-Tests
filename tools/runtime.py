@@ -81,8 +81,13 @@ def run_visual(harness, tv, component, source, private, result):
     flags = []
     if os.environ.get("TV_MODE") == "calibrate":
         flags.append("--calibrate")
-        if os.environ.get("TV_CALIBRATION_PLAN") == "right-only":
+        plan = os.environ.get("TV_CALIBRATION_PLAN")
+        if plan in ("right-only", "top-endpoints"):
             flags.append("--right-only")
+        if plan == "top-endpoints":
+            if PIN.label != "U21":
+                raise ValueError("unreviewed endpoint fixture")
+            flags.append("--top-endpoints")
     with (tv.out / "visual-debug.log").open("wb") as debug:
         completed = subprocess.run(
             [sys.executable, "-B", str(script), "--serial", SERIAL, "--component", component,

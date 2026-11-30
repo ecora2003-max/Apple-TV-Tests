@@ -69,7 +69,7 @@ CALIBRATION_LIMITS = {
     "moving_input_windows": len(CALIBRATION_KEYS),
     "risk_phase": 8,
     "round_trips_observed": 2,
-    "live_calibration": 2,
+    "live_calibration": 3,
     "wide_top_marker": 1,
     "main_content_fragment_seen": 1,
     "main_nav_host_fragment_seen": 1,
@@ -83,11 +83,17 @@ CALIBRATION_LIMITS = {
     **{key + "_native_tries": 6 for key in CALIBRATION_KEYS},
     **{key + "_native_post_reason": 19 for key in CALIBRATION_KEYS},
     **{key + "_outcome": 7 for key in CALIBRATION_KEYS},
-    **{key + "_source_region": 10 for key in CALIBRATION_KEYS},
-    **{key + "_target_region": 10 for key in CALIBRATION_KEYS},
+    **{key + "_source_region": 11 for key in CALIBRATION_KEYS},
+    **{key + "_target_region": 11 for key in CALIBRATION_KEYS},
     **{key + "_hidden_samples": 2 for key in CALIBRATION_KEYS},
     **{direction + "_" + metric: limit for direction in CALIBRATION_KEYS
        for metric, limit in METRIC_LIMITS.items()},
+    "right_pre_screens": 2, "right_post_screens": 2, "right_capture_valid": 1,
+    "right_screens_changed": 1, "right_screen_comparable": 1, "right_screen_focus_delta": 255,
+    "right_screen_outside_delta": 255, "right_screen_focus_signal": 1,
+    "right_screen_target_scale": 1140, "right_screen_source_scale": 1140,
+    "right_extended_conflicts": 7, "right_extended_hidden": 7,
+    "right_source_conflicts": 6, "right_refresh_conflicts": 6,
 }
 REGIONS = ("source_before", "source_after", "target_before", "target_after")
 COORDINATES = {region + "_" + side for region in REGIONS for side in ("left", "top", "right", "bottom")}
@@ -333,7 +339,10 @@ def packets(raw, calibration=False):
     limits.update({key: (0, bound) for key, bound in LIMITS.items() if key.startswith("risk_")})
     if calibration:
         limits.update({key: (-4096, 8192) for key in COORDINATES})
-        limits.update(source_region=(0, 10), target_region=(0, 10), hidden_samples=(0, 2))
+        limits.update(source_region=(0, 11), target_region=(0, 11), hidden_samples=(0, 2),
+                      extended_conflicts=(0, 7), extended_hidden=(0, 7),
+                      source_conflicts=(0, 6), refresh_conflicts=(0, 6),
+                      capture_ns=(1, 2**63 - 1), capture_closed_ns=(1, 2**63 - 1))
         limits["risk_phase"] = (0, 8)
     for line in raw.splitlines():
         value = re.fullmatch(rb"INSTRUMENTATION_STATUS: (\w+)=(-?[0-9]{1,19})", line)
@@ -345,10 +354,10 @@ def packets(raw, calibration=False):
                 if key in fields or not low <= n <= high:
                     raise ValueError("invalid observer status")
                 fields[key] = n
-        code = re.fullmatch(rb"INSTRUMENTATION_STATUS_CODE: ([12][0-3])", line)
+        code = re.fullmatch(rb"INSTRUMENTATION_STATUS_CODE: ([12][0-3]|30|40)", line)
         if code:
             index = int(code[1])
-            if not calibration and index % 10 > 1:
+            if not calibration and (index > 21 or index % 10 > 1):
                 continue
             if index in result:
                 raise ValueError("repeated observer status")
@@ -372,13 +381,33 @@ def sampled_result(packet, bracket, calibration=False):
     return end
 
 
-def observe_pair(tv, visual, identity, recorder_active, report, calibration_steps=None, calibration_keys=CALIBRATION_KEYS):
+def capture_screens(tv, visual, ready_ns):
+    samples = []
+    for _ in range(2):
+        start = device_ns(tv, visual)
+        if not ready_ns - 10 * NS_MS <= start <= ready_ns + 1700 * NS_MS:
+            break
+        screenshot = tv.adb("exec-out", "screencap", "-p", timeout=3, check=False)
+        end = device_ns(tv, visual) + 10 * NS_MS
+        if (screenshot.returncode or not screenshot.stdout.startswith(b"\x89PNG\r\n\x1a\n") or
+                len(screenshot.stdout) > 20_000_000 or end > ready_ns + 2050 * NS_MS):
+            break
+        samples.append((start, end, screenshot.stdout))
+    return samples
+
+
+def observe_pair(tv, visual, identity, recorder_active, report, calibration_steps=None,
+                 calibration_keys=CALIBRATION_KEYS, endpoint_capture=None):
     calibration = calibration_steps is not None
     nonce = secrets.token_hex(16)
     keys = calibration_keys if calibration else KEYS
     if calibration and keys not in (CALIBRATION_KEYS, RIGHT_ONLY):
         raise ValueError("unknown direction plan")
-    proof = ["-e", "calibration", "2" if keys == RIGHT_ONLY else "1"] if calibration else [
+    snapshot = endpoint_capture is not None
+    if snapshot and (not calibration or keys != RIGHT_ONLY):
+        raise ValueError("unknown endpoint plan")
+    plan = "3" if snapshot else "2" if keys == RIGHT_ONLY else "1"
+    proof = ["-e", "calibration", plan] if calibration else [
         "-e", "nonce", nonce, "-e", "expected", native_token(identity, nonce)]
     args = [tv.args.adb, "-s", tv.args.serial, "shell", "am", "instrument", "-w", "-r",
             *proof, "tv.applemusic.checks.focus/.FocusProbe"]
@@ -396,6 +425,14 @@ def observe_pair(tv, visual, identity, recorder_active, report, calibration_step
                         break
                     raw = log.read_bytes()
                     observed = packets(raw, calibration)
+                    if snapshot and recorder_active() and proc.poll() is None:
+                        for code, label in ((30, "pre"), (40, "post")):
+                            stamp = observed.get(code, {}).get("capture_ns")
+                            if (stamp is not None and label not in endpoint_capture and
+                                    (code == 30 or sent[0]) and app_window(tv)):
+                                samples = capture_screens(tv, visual, stamp)
+                                endpoint_capture[label] = samples
+                                report["right_" + label + "_screens"] = len(samples)
                     for index, key in enumerate(keys):
                         ready, done = observed.get(10 + index), observed.get(20 + index)
                         if done is not None or attempted[index] or not ready:
@@ -404,6 +441,11 @@ def observe_pair(tv, visual, identity, recorder_active, report, calibration_step
                         if (ready.get("source") != 5 or ready.get("method") not in (1, 2) or
                                 not 1 <= ready.get("attempts", 0) <= 6):
                             continue
+                        if snapshot:
+                            pre = endpoint_capture.get("pre", [])
+                            if (ready.get("source_region") != 11 or ready.get("method") != 1 or len(pre) != 2 or
+                                    pre[-1][1] > ready.get("from_ns", 0)):
+                                continue
                         required_prior = (1, 2) if calibration else (2,)
                         if index and sampled_result(observed.get(19 + index, {}), sent[index - 1],
                                                     calibration) not in required_prior:
@@ -443,6 +485,13 @@ def observe_pair(tv, visual, identity, recorder_active, report, calibration_step
             for field in ("source_region", "target_region", "hidden_samples"):
                 report[key + "_" + field] = packet.get(field, 0)
         end = sampled_result(packet, sent[index], calibration)
+        if snapshot:
+            for field in ("extended_conflicts", "extended_hidden", "source_conflicts", "refresh_conflicts"):
+                report["right_" + field] = packet.get(field, 0)
+            post = endpoint_capture.get("post", [])
+            if (end in (1, 2) and packet.get("target_region") == 11 and len(post) == 2 and
+                    post[-1][1] <= packet.get("capture_closed_ns", 0)):
+                endpoint_capture["packet"] = packet
         report[key + "_native_end"] = end
         report[key + "_guard"] = 18 if not sent[index] else 16 if end in (1, 2) else 19
         report[key + "_outcome"] = 2 if not sent[index] else 3 if end == 2 else 4 if end == 1 else 7
@@ -453,7 +502,8 @@ def observe_pair(tv, visual, identity, recorder_active, report, calibration_step
     return [bracket for bracket in sent if bracket]
 
 
-def drive(tv, visual, report, recorder_active, calibration_steps=None, calibration_keys=CALIBRATION_KEYS):
+def drive(tv, visual, report, recorder_active, calibration_steps=None, calibration_keys=CALIBRATION_KEYS,
+          endpoint_capture=None):
     # One initial XML calibration, then exclusively ONE continuously connected native observer.
     # Every source and the optional inverse step require complete independent native risk sweeps.
     if not recorder_active() or not app_window(tv):
@@ -466,7 +516,8 @@ def drive(tv, visual, report, recorder_active, calibration_steps=None, calibrati
             break
         time.sleep(0.3)
     if calibration_steps is not None:
-        return observe_pair(tv, visual, None, recorder_active, report, calibration_steps, calibration_keys)
+        return observe_pair(tv, visual, None, recorder_active, report, calibration_steps, calibration_keys,
+                            endpoint_capture)
     if state is None or state[1] is None:
         report["down_guard"] = reason if state is None else 15
         report["down_outcome"] = 2
@@ -569,6 +620,7 @@ def run(args, temp, report):
     original = {key: tv.shell("settings", "get", "global", key) for key in visual.SCALES}
     events, launch = [], None
     steps = [] if args.calibrate else None
+    endpoint_capture = {} if args.top_endpoints else None
     display = tv.shell("wm", "size", check=False) if args.calibrate else None
     try:
         with visual.animations(tv):
@@ -598,12 +650,15 @@ def run(args, temp, report):
                         time.sleep(0.5)
                     if report["app_window_seen"] and active():
                         plan = RIGHT_ONLY if args.right_only else CALIBRATION_KEYS
-                        events = drive(tv, visual, report, active, steps, plan)
+                        events = drive(tv, visual, report, active, steps, plan, endpoint_capture)
                 mark(tv, "after-inputs")
                 report["end_app_window_seen"] = int(app_window(tv))
                 tv.shell("sleep", "1.250", timeout=5)
             report["mp4_finalized"] = 1
             analyze(video, technical, visual, report, launch, events, steps, display)
+            if endpoint_capture and "packet" in endpoint_capture:
+                from focus_calibration import screenshot_metrics
+                screenshot_metrics(technical.command, temp, display, endpoint_capture, report)
     finally:
         report["animations_restored"] = int(all(tv.shell("settings", "get", "global", k) == v
                                                 for k, v in original.items()))
@@ -623,13 +678,16 @@ def main():
     parser.add_argument("--component", required=True)
     parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--right-only", action="store_true")
+    parser.add_argument("--top-endpoints", action="store_true")
     args = parser.parse_args()
     if args.right_only and not args.calibrate:
         parser.error("Right-only requires calibration")
+    if args.top_endpoints and not args.right_only:
+        parser.error("Endpoint capture requires the fixed Right-only plan")
     os.umask(0o077)
     report = dict.fromkeys(CALIBRATION_LIMITS if args.calibrate else LIMITS, 0)
     if args.calibrate:
-        report["live_calibration"] = 2 if args.right_only else 1
+        report["live_calibration"] = 3 if args.top_endpoints else 2 if args.right_only else 1
     try:
         with tempfile.TemporaryDirectory(prefix="w17-private-video-", dir=args.report.parent) as name:
             run(args, Path(name), report)
