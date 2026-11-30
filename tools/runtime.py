@@ -1,4 +1,4 @@
-"""Run the reviewed W17 harness and release only bounded diagnostic fields."""
+"""Run the reviewed Android TV harness and release only bounded diagnostic fields."""
 
 import argparse
 import json
@@ -9,11 +9,11 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from crash_summary import mark, summarize
+from fixtures import selected
 
 
 SERIAL = "emulator-5554"
-SOURCE = "93cd61cf42c8bd8876a6a1a53b473d2b9b13af40"
-FIXTURE_SHA = "1d847db46ee8268d7a9efb1990ff27b70c0ae09279f8e6697b34ab80655b9644"
+PIN = selected()
 INSTALL_ERRORS = (
     "INSTALL_FAILED_NO_MATCHING_ABIS", "INSTALL_FAILED_INSUFFICIENT_STORAGE",
     "INSTALL_FAILED_MISSING_SHARED_LIBRARY", "INSTALL_FAILED_INVALID_APK",
@@ -101,7 +101,7 @@ def device_run(harness, source, private, out, result):
     timeline = private / "crash-timeline.jsonl"
     os.environ["W17_CRASH_TIMELINE"] = str(timeline)
     result["stage"] = "fixture"
-    harness.require(harness.file_hash(args.apk) == FIXTURE_SHA, "fixture identity mismatch")
+    harness.require(harness.file_hash(args.apk) == PIN.sha256, "fixture identity mismatch")
     badging = harness.decoded(harness.command([args.aapt, "dump", "badging", str(args.apk)]).stdout)
     component = harness.leanback_component(badging, harness.PACKAGE)
     harness.require(re.search(r"^package: name='com\.apple\.android\.music' versionCode='1614' versionName='7\.0\.0'", badging, re.M), "unexpected version")
@@ -128,7 +128,7 @@ def device_run(harness, source, private, out, result):
             tv.run_app([], args.apk, harness.PACKAGE)
             mark(tv, "after-initial-launch")
             result["stage"] = "installed-digest"
-            tv.require_installed_fixture(harness.PACKAGE, FIXTURE_SHA)
+            tv.require_installed_fixture(harness.PACKAGE, PIN.sha256)
             result["installed_sha256_match"] = True
             result["stage"] = "visual"
             run_visual(harness, tv, component, source, private, result)
@@ -174,7 +174,7 @@ def main():
     parser.add_argument("private_dir", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
-    result = {"stage": "setup", "boot_api34_leanback": False, "kvm_guest_vm": False, "armv7_jni": False,
+    result = {"fixture": PIN.label, "stage": "setup", "boot_api34_leanback": False, "kvm_guest_vm": False, "armv7_jni": False,
               "fresh_install": False, "leanback_launch": False, "installed_sha256_match": False,
               "app_crash_or_anr": None, "process_after_capture": False, "ok": False}
     try:
@@ -185,7 +185,7 @@ def main():
             raise ValueError("private directory inside a checkout")
         commit = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], check=True,
                                 capture_output=True, timeout=5).stdout.decode().strip()
-        if commit != SOURCE:
+        if commit != PIN.source:
             raise ValueError("unreviewed harness")
         sys.path.insert(0, str(source / "tools"))
         import test_android_tv as harness

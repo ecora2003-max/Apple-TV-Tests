@@ -1,8 +1,15 @@
-name: W17 Android TV runtime
+name: Android TV runtime
 
 on:
   workflow_dispatch:
     inputs:
+      fixture:
+        description: Reviewed signed fixture
+        type: choice
+        default: W17
+        options:
+          - W17
+          - W18
       mode:
         description: Fixed runtime or disposable synthetic transfer test
         type: choice
@@ -24,17 +31,23 @@ jobs:
     if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && inputs.mode == 'runtime'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      TV_FIXTURE: ${{ inputs.fixture }}
     steps:
       - name: Checkout trusted test workflow
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 
-      - name: Checkout reviewed W17 harness
+      - name: Resolve fixed fixture and source
+        id: fixture
+        run: python3 -B tools/fixtures.py >> "$GITHUB_OUTPUT"
+
+      - name: Checkout reviewed fixture source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: ecora2003-max/Apple
-          ref: 93cd61cf42c8bd8876a6a1a53b473d2b9b13af40
+          ref: ${{ steps.fixture.outputs.source }}
           path: source
           persist-credentials: false
 
@@ -52,11 +65,12 @@ jobs:
       - name: Prepare isolated KVM and Google TV API 34
         env:
           TV_IMAGE: 'system-images;android-34;google-tv;x86'
+          EXPECTED_SOURCE: ${{ steps.fixture.outputs.source }}
         run: |
           set -euo pipefail
           umask 077
           install -d -m 0700 "$RUNNER_TEMP/w17-private"
-          test "$(git -C source rev-parse HEAD)" = 93cd61cf42c8bd8876a6a1a53b473d2b9b13af40
+          test "$(git -C source rev-parse HEAD)" = "$EXPECTED_SOURCE"
           test -c /dev/kvm
           sudo chown "$(id -u)" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -81,12 +95,12 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
 
-      - name: Retrieve exactly one W17 fixture
+      - name: Retrieve exactly one reviewed fixture
         env:
           DRIVE_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: python3 -B tools/fixture.py fetch "$RUNNER_TEMP/w17-private/fixture.apk"
 
-      - name: Verify W17 bytes, signer, package, Leanback and ELF ABI
+      - name: Verify signed fixture bytes, signer, package, Leanback and ELF ABI
         run: python3 -B tools/fixture.py verify "$RUNNER_TEMP/w17-private/fixture.apk"
 
       - name: Run exclusive Android TV checks

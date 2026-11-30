@@ -16,8 +16,10 @@ import tempfile
 import time
 from types import SimpleNamespace
 
+from fixtures import selected
+
 PACKAGE = "com.apple.android.music"
-HASH = "1d847db46ee8268d7a9efb1990ff27b70c0ae09279f8e6697b34ab80655b9644"
+HASH = selected().sha256
 KEYS = ("down", "up", "right", "left")
 WIDTH, HEIGHT = 96, 54
 NS_MS = 1_000_000
@@ -44,8 +46,10 @@ LIMITS = {
     "search_fragment_seen": 1, "child_terms_fragment_seen": 1, "privacy_required_flag": 1,
     "cleanup_ok": 1, "completed": 1,
     **{key + "_guard": 19 for key in KEYS},
-    **{key + "_native_source": 8 for key in KEYS},
+    **{key + "_native_source": 18 for key in KEYS},
     **{key + "_native_end": 5 for key in KEYS},
+    **{key + "_native_method": 2 for key in KEYS}, **{key + "_native_tries": 6 for key in KEYS},
+    **{key + "_native_post_reason": 18 for key in KEYS},
     "first_focus_has_resource": 1, "first_focus_has_label": 1, "first_focus_clickable": 1,
     "first_focus_class": 12, "first_candidate_list_changed": 1,
     "first_candidate_count_changed": 1, "first_candidate_roles_changed": 1,
@@ -258,7 +262,8 @@ def native_token(identity, nonce):
 
 def parse_native(raw):
     values = {}
-    limits = {"source": (1, 6), "end": (0, 4), "from_ns": (1, 2**63-1), "after_ns": (1, 2**63-1)}
+    limits = {"source": (1, 18), "method": (0, 2), "attempts": (0, 6), "end_reason": (0, 18),
+              "end": (0, 4), "from_ns": (1, 2**63-1), "after_ns": (1, 2**63-1)}
     for key, (low, high) in limits.items():
         hits = re.findall(rb"(?m)^INSTRUMENTATION_RESULT: " + key.encode() + rb"=([0-9]{1,19})\r?$", raw)
         if len(hits) == 1 and low <= int(hits[0]) <= high:
@@ -267,7 +272,7 @@ def parse_native(raw):
     return values if good else {}
 
 
-def guarded_direction(tv, visual, key, identity, recorder_active):
+def guarded_direction(tv, visual, key, identity, recorder_active, report=None):
     # The expected private XML identity is salted independently for each invocation and never exported.
     # Android holds its native input-focus references in one UiAutomation connection across the input.
     nonce = secrets.token_hex(16)
@@ -298,6 +303,10 @@ def guarded_direction(tv, visual, key, identity, recorder_active):
                 if proc.returncode or log.stat().st_size > 8192:
                     return 1, 0, bracket
                 observed = parse_native(log.read_bytes())
+                if report is not None:
+                    report[key + "_native_method"] = observed.get("method", 0)
+                    report[key + "_native_tries"] = observed.get("attempts", 0)
+                    report[key + "_native_post_reason"] = observed.get("end_reason", 0)
                 source = observed.get("source", 1)
                 if source != 5 or bracket is None:
                     return source, 0, bracket
@@ -344,7 +353,7 @@ def drive(tv, visual, report, recorder_active):
         if not recorder_active():
             report[guard_key] = 12
             break
-        source, native_end, bracket = guarded_direction(tv, visual, key, before[1], recorder_active)
+        source, native_end, bracket = guarded_direction(tv, visual, key, before[1], recorder_active, report)
         report[key + "_native_source"] = source
         report[key + "_native_end"] = native_end
         if bracket is None:

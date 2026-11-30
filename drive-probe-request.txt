@@ -1,1 +1,2 @@
-Request: strict W17 crash correlation and direct Android focus node verification on one Google TV emulator.
+fixture=W18
+Request: verify authorized signed W18 build, native focus and crash phase on Google TV.

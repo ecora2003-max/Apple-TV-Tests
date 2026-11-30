@@ -18,8 +18,13 @@ jobs:
           set -euo pipefail
           marker="$(curl --fail --silent --show-error --retry 2 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/drive-probe-request.txt")"
           mode=runtime
-          if [[ "$marker" == 'Request: synthetic return slot only' ]]; then
-            mode=synthetic-return
-          fi
-          gh workflow run drive-tv.yml --ref main --repo "$GITHUB_REPOSITORY" --field mode="$mode"
-          echo "Requested fixed test mode: $mode"
+          fixture=W17
+          first_line=${marker%%$'\n'*}
+          case "$first_line" in
+            "Request: synthetic return slot only") mode=synthetic-return ;;
+            "fixture=W18") fixture=W18 ;;
+            "fixture=W17"|"Request: "*) ;;
+            *) echo "Unrecognized test request"; exit 1 ;;
+          esac
+          gh workflow run drive-tv.yml --ref main --repo "$GITHUB_REPOSITORY" --field mode="$mode" --field fixture="$fixture"
+          echo "Requested fixed test mode: $mode ($fixture)"
