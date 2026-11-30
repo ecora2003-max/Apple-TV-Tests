@@ -12,6 +12,7 @@ on:
           - W18
           - W19
           - U19
+          - U21
       mode:
         description: Runtime, in-place upgrade or disposable synthetic transfer test
         type: choice
@@ -32,7 +33,7 @@ concurrency:
 
 jobs:
   probe:
-    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && ((inputs.mode == 'runtime' && inputs.fixture != 'U19') || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'W19')) || (inputs.mode == 'upgrade' && inputs.fixture == 'W19'))
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && ((inputs.mode == 'runtime' && (inputs.fixture == 'W17' || inputs.fixture == 'W18' || inputs.fixture == 'W19')) || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'W19')) || (inputs.mode == 'upgrade' && inputs.fixture == 'W19'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:

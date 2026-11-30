@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import crash_summary
 import fixture
-from fixtures import FIXTURES, UPGRADE_FIXTURES, Fixture, selected, transfer_fixture
+from fixtures import CALIBRATION_FIXTURES, FIXTURES, UPGRADE_FIXTURES, Fixture, selected, transfer_fixture
 
 
 class FixtureIdentityTests(unittest.TestCase):
@@ -31,6 +31,16 @@ class FixtureIdentityTests(unittest.TestCase):
                 selected()
         self.assertEqual(FIXTURES["W18"].size, FIXTURES["W19"].size)
         self.assertNotEqual(FIXTURES["W18"].sha256, FIXTURES["W19"].sha256)
+
+    def test_visual_upgrades_use_only_the_reviewed_calibration_path(self):
+        for key in ("U19", "U21"):
+            with self.subTest(key=key), patch.dict(os.environ, {"TV_FIXTURE": key, "TV_MODE": "calibrate"}):
+                self.assertIs(transfer_fixture(), CALIBRATION_FIXTURES[key])
+                self.assertEqual(len(selected().source), 40)
+                self.assertNotEqual(selected().sha256, FIXTURES["W19"].sha256)
+            with patch.dict(os.environ, {"TV_FIXTURE": key, "TV_MODE": "runtime"}):
+                with self.assertRaises(ValueError):
+                    transfer_fixture()
 
     def test_wrong_same_size_bytes_stop_before_android_tooling(self):
         original = b"red"
