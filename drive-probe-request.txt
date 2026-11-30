@@ -1,2 +1,2 @@
-calibrate-top=U21
-Request: one reviewed U21 top-bar Right after both validated private pre-captures and fresh same-node confirmation.
+calibrate-top=U19
+Request: one signed U19 comparator under the identical reviewed wide-top and two-pair calibration.
