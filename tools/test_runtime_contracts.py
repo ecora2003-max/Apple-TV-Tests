@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import crash_summary
 import fixture
-from fixtures import (CALIBRATION_FIXTURES, FIXTURES, U22_UPGRADE_FIXTURES, UPGRADE_FIXTURES, Fixture,
+from fixtures import (CALIBRATION_FIXTURES, FIXTURES, U22_UPGRADE_FIXTURES, U23_UPGRADE_FIXTURES, UPGRADE_FIXTURES, Fixture,
                       selected, transfer_fixture)
 
 
@@ -32,6 +32,25 @@ class FixtureIdentityTests(unittest.TestCase):
         with patch.dict(os.environ, {"TV_FIXTURE": "U22", "TV_MODE": "runtime", "TV_UPGRADE_ROLE": "baseline"}):
             with self.assertRaises(ValueError):
                 transfer_fixture()
+
+    def test_u23_upgrade_selects_only_the_pinned_u22_u23_pair(self):
+        with patch.dict(os.environ, {"TV_FIXTURE": "U23", "TV_MODE": "upgrade", "TV_UPGRADE_ROLE": "baseline"}):
+            self.assertIs(transfer_fixture(), U22_UPGRADE_FIXTURES["upgrade"])
+            self.assertIs(selected(), U23_UPGRADE_FIXTURES["upgrade"])
+            self.assertEqual(selected().version_code, "1625")
+        with patch.dict(os.environ, {"TV_FIXTURE": "U23", "TV_MODE": "upgrade", "TV_UPGRADE_ROLE": "upgrade"}):
+            self.assertIs(transfer_fixture(), U23_UPGRADE_FIXTURES["upgrade"])
+        for mode, role in (("runtime", "baseline"), ("calibrate", "upgrade"), ("upgrade", "arbitrary")):
+            with self.subTest(mode=mode, role=role), patch.dict(os.environ, {"TV_FIXTURE": "U23", "TV_MODE": mode, "TV_UPGRADE_ROLE": role}):
+                with self.assertRaises(ValueError):
+                    transfer_fixture()
+
+    def test_u23_calibration_only_uses_reviewed_top_endpoint_plan(self):
+        with patch.dict(os.environ, {"TV_FIXTURE": "U23", "TV_MODE": "calibrate", "TV_CALIBRATION_PLAN": "top-endpoints"}):
+            self.assertIs(selected(), U23_UPGRADE_FIXTURES["upgrade"])
+        with patch.dict(os.environ, {"TV_FIXTURE": "U23", "TV_MODE": "calibrate", "TV_CALIBRATION_PLAN": "standard"}):
+            with self.assertRaises(ValueError):
+                selected()
 
     def test_selectors_are_fixed_and_w18_w19_differ_despite_same_size(self):
         with patch.dict(os.environ, {"TV_FIXTURE": "W19"}):

@@ -14,7 +14,7 @@ import time
 from types import SimpleNamespace
 
 from crash_summary import ENTRY, EVENT, PROCESS, app_kind
-from fixtures import FIXTURES, U22_UPGRADE_FIXTURES, UPGRADE_FIXTURES
+from fixtures import FIXTURES, U22_UPGRADE_FIXTURES, U23_UPGRADE_FIXTURES, UPGRADE_FIXTURES
 from runtime import SERIAL, has_kvm_vm
 from w17_safe_visual import app_window
 
@@ -271,9 +271,9 @@ def main():
         commit = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True,
                                 check=True, timeout=5).stdout.decode().strip()
         selector = os.environ.get("TV_FIXTURE", "W19")
-        require(selector in ("W19", "U22"))
-        pair = U22_UPGRADE_FIXTURES if selector == "U22" else UPGRADE_FIXTURES
-        expected_source = pair["upgrade"].source if selector == "U22" else FIXTURES["W19"].source
+        require(selector in ("W19", "U22", "U23"))
+        pair = {"W19": UPGRADE_FIXTURES, "U22": U22_UPGRADE_FIXTURES, "U23": U23_UPGRADE_FIXTURES}[selector]
+        expected_source = pair["upgrade"].source if selector != "W19" else FIXTURES["W19"].source
         require(commit == expected_source)
         report["fixture_pair"] = pair["baseline"].label + "-" + pair["upgrade"].label
         sys.path.insert(0, str(source / "tools"))
