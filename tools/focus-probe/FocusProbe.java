@@ -87,6 +87,7 @@ public final class FocusProbe extends Instrumentation {
     }
 
     private static Found focus(UiAutomation ui) {
+        boolean fresh = ui.clearCache();
         AccessibilityNodeInfo root = ui.getRootInActiveWindow();
         if (root == null) {
             // Only the currently active AND focused application window may stand in for a delayed root.
@@ -106,8 +107,6 @@ public final class FocusProbe extends Instrumentation {
         if (!PACKAGE.contentEquals(value(root.getPackageName()))) return missing(8);
         int window = root.getWindowId();
         AccessibilityNodeInfo direct = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        // A non-null direct signal must itself be valid; don't fall through a contradiction.
-        if (direct != null) return verified(direct, window, 1);
 
         // Some accessibility providers expose a focused virtual node in the tree while their
         // root.findFocus() path returns null. Read the actual native flags, without using pixel
@@ -119,9 +118,11 @@ public final class FocusProbe extends Instrumentation {
         while (!pending.isEmpty()) {
             AccessibilityNodeInfo node = pending.removeFirst();
             if (seen.size() >= 256 || !seen.add(node)) return missing(14);
+            if (!fresh && !node.refresh()) return missing(14);
             if (node.getWindowId() != window || !PACKAGE.contentEquals(value(node.getPackageName()))) {
                 return missing(12);
             }
+            if (hazard(node)) return missing(19);
             if (node.isFocused()) {
                 if (unique != null) return missing(13);
                 unique = node;
@@ -134,26 +135,58 @@ public final class FocusProbe extends Instrumentation {
                 pending.addLast(child);
             }
         }
-        return unique == null ? missing(9) : verified(unique, window, 2);
+        if (unique == null) return missing(9);
+        if (direct != null && !direct.equals(unique)) return missing(15);
+        return verified(unique, window, direct == null ? 2 : 1);
     }
 
-    private static boolean safe(AccessibilityNodeInfo n) {
-        return ordinary(n) && !n.isEditable() && !n.isPassword() && !n.isCheckable() && n.getRangeInfo() == null &&
-            !n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT) &&
-            !n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
+    private static boolean hazard(AccessibilityNodeInfo n) {
+        String cls = value(n.getClassName());
+        String simple = cls.substring(cls.lastIndexOf('.') + 1);
+        return n.isPassword() || n.isEditable() || n.isCheckable() || n.getRangeInfo() != null ||
+            simple.equals("WebView") || simple.equals("EditText") || simple.equals("AutoCompleteTextView") ||
+            simple.equals("MultiAutoCompleteTextView") || simple.equals("SeekBar") || simple.equals("NumberPicker") ||
+            simple.equals("RatingBar") || simple.equals("Spinner") || simple.equals("Switch") ||
+            simple.equals("SwitchCompat") || simple.equals("CheckBox") || simple.equals("RadioButton") ||
+            simple.equals("ToggleButton") ||
+            n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT) ||
+            n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_PASTE) ||
+            n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
     }
 
     private static void number(Bundle bundle, String key, long value) {
         bundle.putString(key, Long.toString(value));
     }
 
-    @Override public void onStart() {
-        Bundle result = new Bundle();
-        int status = 1;
-        int end = 0;
-        int method = 0;
+    private Found confirmed(UiAutomation ui, AccessibilityNodeInfo prior, Bundle packet) throws Exception {
+        long until = SystemClock.elapsedRealtime() + 1800;
+        Found first;
         int attempts = 0;
-        int endReason = 0;
+        do {
+            attempts++;
+            first = focus(ui);
+            if (first.node != null || (first.reason != 7 && first.reason != 9 && first.reason != 14) ||
+                attempts == 6 || SystemClock.elapsedRealtime() >= until) break;
+            SystemClock.sleep(140);
+        } while (true);
+        number(packet, "attempts", attempts);
+        number(packet, "method", first.method);
+        if (first.node == null) return first;
+        if (!ordinary(first.node)) return missing(3);
+        if (prior == null && !expected.equals(digest(first.node))) return missing(4);
+        if (prior != null && !prior.equals(first.node)) return missing(6);
+        for (int i = 0; i < 2; i++) {
+            SystemClock.sleep(140);
+            Found next = focus(ui);
+            if (next.node == null) return next;
+            if (!first.node.equals(next.node) || !ordinary(next.node) ||
+                (prior == null && !expected.equals(digest(next.node)))) return missing(6);
+        }
+        return first;
+    }
+
+    @Override public void onStart() {
+        int phase = 0;
         try {
             if (!nonce.matches("[a-f0-9]{32}") || !expected.matches("[a-f0-9]{64}")) {
                 throw new IllegalArgumentException();
@@ -164,62 +197,44 @@ public final class FocusProbe extends Instrumentation {
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS |
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             ui.setServiceInfo(settings);
-            long until = SystemClock.elapsedRealtime() + 1800;
-            Found source;
-            do {
-                attempts++;
-                source = focus(ui);
-                if (source.node != null || source.reason == 8 || source.reason == 12 ||
-                    source.reason == 13 || source.reason == 16 || attempts == 6 ||
-                    SystemClock.elapsedRealtime() >= until) break;
-                SystemClock.sleep(140);
-            } while (true);
-            AccessibilityNodeInfo first = source.node;
-            method = source.method;
-            status = first == null ? source.reason : !safe(first) ? 3 : !expected.equals(digest(first)) ? 4 : 5;
-            if (status == 5) {
-                for (int sample = 0; sample < 2; sample++) {
-                    SystemClock.sleep(150);
-                    Found observation = focus(ui);
-                    AccessibilityNodeInfo current = observation.node;
-                    if (current == null) {
-                        status = observation.reason;
-                        break;
-                    }
-                    if (!first.equals(current) || !safe(current) || !expected.equals(digest(current))) {
-                        status = 6;
-                        break;
-                    }
+            AccessibilityNodeInfo original = null, previousAfter = null;
+            // The exact same read-only connection and original native node survive the whole pair.
+            for (phase = 0; phase < 2; phase++) {
+                Bundle packet = new Bundle();
+                Found source = confirmed(ui, previousAfter, packet);
+                number(packet, "source", source.reason);
+                if (source.node == null) {
+                    sendStatus(20 + phase, packet);
+                    break;
                 }
-            }
-            if (status == 5) {
-                long from = SystemClock.elapsedRealtimeNanos();
-                Bundle ready = new Bundle();
-                number(ready, "ready", 1);
-                sendStatus(1, ready);
-                // Host sends at most one guarded direction while this observer stays connected.
+                if (phase == 0) original = source.node;
+                number(packet, "from_ns", SystemClock.elapsedRealtimeNanos());
+                sendStatus(10 + phase, packet);
                 SystemClock.sleep(2200);
-                long sampleTime = SystemClock.elapsedRealtimeNanos();
-                Found afterSource = focus(ui);
-                SystemClock.sleep(120);
-                Found settledSource = focus(ui);
-                AccessibilityNodeInfo after = afterSource.node;
-                AccessibilityNodeInfo settled = settledSource.node;
-                endReason = after == null ? afterSource.reason : settled == null ? settledSource.reason : 0;
-                end = after == null || settled == null ? 3 :
-                    first.getWindowId() != after.getWindowId() || !after.equals(settled) ? 4 :
-                    first.equals(after) ? 1 : 2;
-                number(result, "from_ns", from);
-                number(result, "after_ns", sampleTime);
+                number(packet, "after_ns", SystemClock.elapsedRealtimeNanos());
+                Found after = focus(ui);
+                SystemClock.sleep(160);
+                Found settled = focus(ui);
+                int reason = after.node == null ? after.reason : settled.node == null ? settled.reason : 0;
+                int end = reason != 0 ? 3 :
+                    source.node.getWindowId() != after.node.getWindowId() ||
+                    !after.node.equals(settled.node) || !ordinary(settled.node) ? 4 :
+                    source.node.equals(after.node) ? 1 : 2;
+                number(packet, "end", end);
+                number(packet, "end_reason", reason);
+                number(packet, "returned", phase == 1 && end == 2 && original.equals(settled.node) ? 1 : 0);
+                sendStatus(20 + phase, packet);
+                if (end != 2) break;
+                previousAfter = settled.node;
             }
+            finish(Activity.RESULT_OK, new Bundle());
+        } catch (RuntimeException unavailable) {
+            Bundle failure = new Bundle();
+            number(failure, "source", 1);
+            sendStatus(20 + Math.min(phase, 1), failure);
+            finish(Activity.RESULT_CANCELED, new Bundle());
         } catch (Exception unavailable) {
-            status = 1;
+            finish(Activity.RESULT_CANCELED, new Bundle());
         }
-        number(result, "method", method);
-        number(result, "attempts", attempts);
-        number(result, "end_reason", endReason);
-        number(result, "source", status);
-        number(result, "end", end);
-        finish(Activity.RESULT_OK, result);
     }
 }

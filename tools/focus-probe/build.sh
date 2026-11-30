@@ -14,7 +14,7 @@ else
   java -jar "${ECJ_JAR:?}" -8 -proc:none -classpath "$platform" -d "$work/classes" "$src/FocusProbe.java"
 fi
 python3 -m zipfile -c "$work/classes.jar" "$work/classes/tv"
-"$tools/d8" --min-api 30 --lib "$platform" --output "$work/dex" "$work/classes.jar"
+"$tools/d8" --min-api 34 --lib "$platform" --output "$work/dex" "$work/classes.jar"
 "$tools/aapt" package -f -M "$src/AndroidManifest.xml" -I "$platform" -F "$work/helper.apk"
 python3 - "$work" <<'PY'
 from pathlib import Path

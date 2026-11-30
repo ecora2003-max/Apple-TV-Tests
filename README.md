@@ -1,10 +1,10 @@
 # Apple-TV-Tests
 
-Die Laufzeitprüfung verwendet einen frischen Google-TV-Emulator mit API 34. Die signierten Versionen W17 und W18 haben denselben Paketnamen und Versionscode (7.0.0/1614). Die [feste Zuordnung](tools/fixtures.py) unterscheidet sie anhand ihres SHA-256, ihrer Größe und des vollständigen öffentlichen Quellcommits. Die verifizierte Identität wird auch am installierten Paket geprüft.
+Die Laufzeitprüfung verwendet einen frischen Google-TV-Emulator mit API 34. Die signierten Versionen W17, W18 und W19 haben denselben Paketnamen und Versionscode (7.0.0/1614). Die [feste Zuordnung](tools/fixtures.py) unterscheidet sie anhand ihres SHA-256, ihrer Größe und des vollständigen öffentlichen Quellcommits. Die verifizierte Identität wird auch am installierten Paket geprüft.
 
 ## Start
 
-Eine autorisierte Änderung an `drive-probe-request.txt` auf `main` löst den Dispatcher aus. Dieser startet ausschließlich `.github/workflows/drive-tv.yml` über `workflow_dispatch`. Die erste Markerzeile `fixture=W17` oder `fixture=W18` bestimmt die geprüfte Version. Im manuellen Workflow auf `main` ist dieselbe Auswahl als feste Liste verfügbar. Es läuft höchstens ein Emulator gleichzeitig.
+Eine autorisierte Änderung an `drive-probe-request.txt` auf `main` löst den Dispatcher aus. Dieser startet ausschließlich `.github/workflows/drive-tv.yml` über `workflow_dispatch`. Die erste Markerzeile `fixture=W17`, `fixture=W18` oder `fixture=W19` bestimmt die geprüfte Version. Im manuellen Workflow auf `main` ist dieselbe Auswahl als feste Liste verfügbar. Es läuft höchstens ein Emulator gleichzeitig.
 
 Der bestehende OIDC-Zugang erteilt zeitlich begrenzten Lesezugriff. Der Download verlangt genau einen passenden Dateinamen und die erwartete Größe. Vor der Installation prüft der Runner außerdem SHA-256, Signaturzertifikat, v3-Signatur, Paket und Version, Leanback-Eintrag und ELF-ABI aller 25 Bibliotheken.
 
@@ -28,3 +28,13 @@ Im [ersten Rückkanaltest](https://github.com/ecora2003-max/Apple-TV-Tests/actio
 - [Erste echte Kaltstartaufnahme](https://github.com/ecora2003-max/Apple-TV-Tests/actions/runs/46334919790) mit 93 dekodierten Bildern in 9,96 Sekunden. Der Fokus-Guard hielt vor der ersten Richtungstaste an.
 - [Guard-Kalibrierung](https://github.com/ecora2003-max/Apple-TV-Tests/actions/runs/46335673320) mit 109 Bildern. Die Kandidatenliste veränderte sich zwischen UI-Abfragen. Es wurde keine Richtungstaste gesendet. Im Diagnosezeitraum erkannte der Harness ein Prozess-Crashsignal, am Ende der Aufnahme lief die App wieder. Der damalige Prüfstand konnte Ursache und Prozessphase nicht zuordnen.
 - [W17-Lauf mit sieben Gerätezeitmarken](https://github.com/ecora2003-max/Apple-TV-Tests/actions/runs/46336773429) mit 176 Frames und identischer Kaltstart-PID bis zum Ende. Das vorherige Crashsignal trat in diesem Lauf nicht auf. Die nativen Fokusbedingungen waren nicht erfüllt, daher wurden keine Richtungstasten gesendet.
+
+## W18-Laufnachweis
+
+Der [erste W18-Lauf](https://github.com/ecora2003-max/Apple-TV-Tests/actions/runs/46337515094) bestätigte den signierten Download, KVM-Gast, ARMv7-JNI, Neuinstallation, installierten Bytehash und Leanback-Start. Der Kaltstartprozess blieb aktiv. Die sieben zeitlich zugeordneten Diagnosemarken enthielten kein Crash-/ANR-Signal. Die Aufnahme lieferte 114 Frames über 15,532 Sekunden bei einer maximalen Bildlücke von 4,032 Sekunden. Die erste UI-Hierarchie war lesbar, die zweite vor der Fokusprüfung fehlte. Es wurden keine Richtungstasten gesendet, die Navigationsabnahme bleibt offen.
+
+## Richtungsprüfung ab W19
+
+Eine lesbare frische Starthierarchie dient zur ersten Orientierung. Eine durchgehend aktive, rein lesende native Testinstrumentation prüft anschließend vor jeder eventuellen Richtungstaste dreimal den vollständigen aktuellen Baum (höchstens 256 Knoten), Fenstereigentümer, sicherheitsrelevante Steuerelemente und die Identität des tatsächlich fokussierten Android-Knotens. Nur ein bestätigter Down-Schritt mit einem stabilen, veränderten Ziel erlaubt die Prüfung eines Up-Gegenschritts. Die App-Aktionen Bestätigen, Zurück, Einwilligen, Anmelden und Kaufen gehören nicht zu diesem Ablauf.
+
+Ab W19 gelten für den Fokusnachweis die nativen Vor-/Nachbefunde und Gerätezeitintervalle. Die älteren Felder `first_candidate_*_changed` und `first_current_changed` werden mit nur einer XML-Starthierarchie nicht mehr gemessen. Beobachtete anonyme Richtungsbewegungen allein erfüllen keinen fachlichen Routentest.

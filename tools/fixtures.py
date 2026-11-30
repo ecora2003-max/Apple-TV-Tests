@@ -20,6 +20,9 @@ FIXTURES = {
     "W18": Fixture("W18", "Apple Music TV W18.apk", 94_958_056,
                    "5fa7a520805bebc2ef51762958baf87644c84cebaef0d5f1c07f024410eae044",
                    "b1367bf622721c60b0e1d46697c32d594640f290"),
+    "W19": Fixture("W19", "Apple Music TV W19.apk", 94_958_056,
+                   "1f55b791c258b0f1fbf2c76bfb206963305d5b835097204df2a072de5096bab6",
+                   "f9e4fb7c21429c8f6434608f6809fbfd6d1e8689"),
 }
 
 

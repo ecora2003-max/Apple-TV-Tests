@@ -23,6 +23,7 @@ jobs:
           case "$first_line" in
             "Request: synthetic return slot only") mode=synthetic-return ;;
             "fixture=W18") fixture=W18 ;;
+            "fixture=W19") fixture=W19 ;;
             "fixture=W17"|"Request: "*) ;;
             *) echo "Unrecognized test request"; exit 1 ;;
           esac

@@ -1,0 +1,77 @@
+import android.app.*;
+import android.view.accessibility.*;
+import java.lang.reflect.*;
+public class ResolverChecks {
+    static int count;
+    static void verify(UiAutomation ui,int reason,int method) throws Exception {
+        Class<?> cls=Class.forName("tv.applemusic.checks.focus.FocusProbe");
+        Method fn=cls.getDeclaredMethod("focus",UiAutomation.class);
+        fn.setAccessible(true);
+        Object result=fn.invoke(null,ui);
+        Field code=result.getClass().getDeclaredField("reason"),kind=result.getClass().getDeclaredField("method");
+        code.setAccessible(true);
+        kind.setAccessible(true);
+        if(code.getInt(result)!=reason||kind.getInt(result)!=method)throw new AssertionError("check "+count+" expected "+reason+"/"+method+" got "+code.getInt(result)+"/"+kind.getInt(result));
+        count++;
+    }
+    public static void main(String[] unused) throws Exception {
+        UiAutomation u=new UiAutomation();
+        verify(u,7,0);
+        AccessibilityNodeInfo root=new AccessibilityNodeInfo(), one=new AccessibilityNodeInfo(), two=new AccessibilityNodeInfo();
+        u.root=root;
+        root.child.add(one);
+        root.child.add(two);
+        verify(u,9,0);
+        one.focus=true;
+        verify(u,5,2);
+        root.direct=one;
+        verify(u,5,1);
+        one.fresh=false;
+        verify(u,10,0);
+        one.fresh=true;
+        one.focus=false;
+        verify(u,9,0);
+        one.focus=true;
+        one.shown=false;
+        verify(u,18,0);
+        one.shown=true;
+        one.enabled=false;
+        verify(u,17,0);
+        one.enabled=true;
+        two.risky=true;
+        verify(u,19,0);
+        two.risky=false;
+        root.direct=two;
+        verify(u,15,0);
+        root.direct=null;
+        two.focus=true;
+        verify(u,13,0);
+        two.focus=false;
+        two.id=11;
+        verify(u,12,0);
+        two.id=9;
+        two.pkg="foreign";
+        verify(u,12,0);
+        two.pkg="com.apple.android.music";
+        root.child.add(null);
+        verify(u,14,0);
+        root.child.remove(2);
+        root.child.add(root);
+        verify(u,14,0);
+        root.child.remove(2);
+        root.pkg="foreign";
+        verify(u,8,0);
+        root.pkg="com.apple.android.music";
+        u.root=null;
+        AccessibilityWindowInfo w=new AccessibilityWindowInfo();
+        w.root=root;
+        u.wins.add(w);
+        verify(u,5,2);
+        w.id=15;
+        verify(u,12,0);
+        w.id=9;
+        u.wins.add(new AccessibilityWindowInfo());
+        verify(u,16,0);
+        System.out.println(count+" production resolver checks passed on host");
+    }
+}

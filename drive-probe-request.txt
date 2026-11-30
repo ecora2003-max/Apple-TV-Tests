@@ -1,2 +1,2 @@
-fixture=W18
-Request: verify authorized signed W18 build, native focus and crash phase on Google TV.
+fixture=W19
+Request: verify signed W19, continuous guarded Android DOWN/UP and measured video under one KVM lock.

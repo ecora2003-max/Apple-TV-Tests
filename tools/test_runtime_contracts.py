@@ -1,0 +1,68 @@
+"""Offline regression checks for fixed fixture identity and private crash classification."""
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import crash_summary
+import fixture
+from fixtures import FIXTURES, Fixture, selected
+
+
+class FixtureIdentityTests(unittest.TestCase):
+    def test_selectors_are_fixed_and_w18_w19_differ_despite_same_size(self):
+        with patch.dict(os.environ, {"TV_FIXTURE": "W19"}):
+            self.assertIs(selected(), FIXTURES["W19"])
+        with patch.dict(os.environ, {"TV_FIXTURE": "arbitrary"}):
+            with self.assertRaises(ValueError):
+                selected()
+        self.assertEqual(FIXTURES["W18"].size, FIXTURES["W19"].size)
+        self.assertNotEqual(FIXTURES["W18"].sha256, FIXTURES["W19"].sha256)
+
+    def test_wrong_same_size_bytes_stop_before_android_tooling(self):
+        original = b"red"
+        pin = Fixture("synthetic", "synthetic", len(original), hashlib.sha256(original).hexdigest(), "0" * 40)
+        with tempfile.TemporaryDirectory() as temporary, patch.object(fixture, "PIN", pin):
+            path = Path(temporary) / "fixture"
+            path.write_bytes(b"blu")
+            with self.assertRaises(ValueError):
+                fixture.verify(path, Path(temporary))
+
+
+class CrashClassificationTests(unittest.TestCase):
+    def test_matching_process_and_phase_with_no_raw_messages(self):
+        records = (
+            "100.001 420 420 E AndroidRuntime: Process: com.apple.android.music.other, PID: 420",
+            "103.001 741 741 E AndroidRuntime: Process: com.apple.android.music, PID: 741",
+            "103.002 741 741 E AndroidRuntime: java.lang.IllegalStateException: private-synthetic-message",
+            "103.003 741 741 E AndroidRuntime:   at android.app.Activity.test(Activity.java:20)",
+            "103.004 741 741 E AndroidRuntime: Caused by: java.net.UnknownHostException: secret-test-host",
+            "103.005 741 741 E AndroidRuntime:   at java.net.InetAddress.resolve(InetAddress.java:20)",
+            "103.006 20 20 I am_crash: [0,741,com.apple.android.music,0,java.lang.IllegalStateException,private,src,1]",
+            "103.100 742 742 E AndroidRuntime: Process: com.apple.android.music, PID: 900",
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            log = root / "log"
+            log.write_text("\n".join(records))
+            marks = root / "time"
+            stamps = [("before-install", 100000, []), ("after-cold-start", 102000, [741]),
+                      ("after-visual", 104000, [743])]
+            marks.write_text("\n".join(json.dumps(item) for item in stamps))
+            report = crash_summary.summarize(log, marks, root)
+        self.assertEqual(report["strict_crash_pids"], 1)
+        self.assertEqual(report["phases"], ["after-cold-start"])
+        self.assertTrue(report["matched_cold_pid"])
+        self.assertFalse(report["matched_final_pid"])
+        self.assertEqual(report["deepest_exceptions"], ["java.net.UnknownHostException"])
+        self.assertEqual(report["deepest_frame_family"], ["network-library"])
+        text = json.dumps(report)
+        for sensitive in ("private", "secret-test-host", "InetAddress", "741", "743"):
+            self.assertNotIn(sensitive, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,7 +20,7 @@ from fixtures import selected
 
 PACKAGE = "com.apple.android.music"
 HASH = selected().sha256
-KEYS = ("down", "up", "right", "left")
+KEYS = ("down", "up")
 WIDTH, HEIGHT = 96, 54
 NS_MS = 1_000_000
 MAX_FRAMES = 12000
@@ -35,7 +35,7 @@ LIMITS = {
     "nonflat_frames": MAX_FRAMES, "near_black_frames": MAX_FRAMES,
     "changed_frame_pairs": MAX_FRAMES, "launch_bracket_covered": 1,
     "direction_inputs": len(KEYS), "sampled_input_windows": len(KEYS),
-    "moving_input_windows": len(KEYS), "round_trips_observed": 2,
+    "moving_input_windows": len(KEYS), "round_trips_observed": 1,
     "first_hierarchy_read": 1, "first_mixed_owners": 1, "first_app_nodes": 255,
     "first_focusable": 255, "first_focused": 255, "welcome_marker": 1, "privacy_marker": 1,
     "terms_marker": 1, "signin_marker": 1, "navigation_marker": 1,
@@ -46,12 +46,13 @@ LIMITS = {
     "search_fragment_seen": 1, "child_terms_fragment_seen": 1, "privacy_required_flag": 1,
     "cleanup_ok": 1, "completed": 1,
     **{key + "_guard": 19 for key in KEYS},
-    **{key + "_native_source": 18 for key in KEYS},
+    **{key + "_native_source": 19 for key in KEYS},
     **{key + "_native_end": 5 for key in KEYS},
     **{key + "_native_method": 2 for key in KEYS}, **{key + "_native_tries": 6 for key in KEYS},
-    **{key + "_native_post_reason": 18 for key in KEYS},
+    **{key + "_native_post_reason": 19 for key in KEYS},
     "first_focus_has_resource": 1, "first_focus_has_label": 1, "first_focus_clickable": 1,
-    "first_focus_class": 12, "first_candidate_list_changed": 1,
+    "first_focus_class": 12, "initial_xml_attempts": 2,
+    "gdpr_text_signature": 1, "first_candidate_list_changed": 1,
     "first_candidate_count_changed": 1, "first_candidate_roles_changed": 1,
     "first_current_changed": 1,
     **{key + "_outcome": 7 for key in KEYS},
@@ -230,6 +231,20 @@ def inventory(root, report):
         report[name] = int(any(f"{PACKAGE}:id/{member}" in ids for member in members))
 
 
+def onboarding_signature(tv, root):
+    labels = {n.get(field, "").strip() for n in root.iter("node") if n.get("package") == PACKAGE
+              for field in ("text", "content-desc") if n.get(field, "").strip()}
+    def present(key):
+        result = tv.adb("shell", "cmd", "overlay", "lookup", PACKAGE, PACKAGE + ":string/" + key,
+                        timeout=4, check=False)
+        if result.returncode:
+            return False
+        value = result.stdout.decode("utf-8", "replace").strip()
+        return bool(value and value in labels)
+    return int(present("gdpr_button_title") and
+               (present("whats_new_title_fresh_install") or present("whats_new_title")))
+
+
 def observation(tv, first_report=None):
     try:
         if not app_window(tv):
@@ -242,6 +257,10 @@ def observation(tv, first_report=None):
         if first_report is not None:
             inventory(ui[0], first_report)
             fragment_inventory(tv, first_report)
+            try:
+                first_report["gdpr_text_signature"] = onboarding_signature(tv, ui[0])
+            except Exception:
+                pass
         return inspect_focus(ui[0])
     except Exception:
         return None, 17
@@ -260,124 +279,123 @@ def native_token(identity, nonce):
     return digest.hexdigest()
 
 
-def parse_native(raw):
-    values = {}
-    limits = {"source": (1, 18), "method": (0, 2), "attempts": (0, 6), "end_reason": (0, 18),
-              "end": (0, 4), "from_ns": (1, 2**63-1), "after_ns": (1, 2**63-1)}
-    for key, (low, high) in limits.items():
-        hits = re.findall(rb"(?m)^INSTRUMENTATION_RESULT: " + key.encode() + rb"=([0-9]{1,19})\r?$", raw)
-        if len(hits) == 1 and low <= int(hits[0]) <= high:
-            values[key] = int(hits[0])
-    good = re.search(rb"(?m)^INSTRUMENTATION_CODE: -1\r?$", raw) and {"source","end"} <= values.keys()
-    return values if good else {}
+def packets(raw):
+    """Read only fully delimited, numeric observer status packets from private raw instrumentation output."""
+    result, fields = {}, {}
+    limits = {"source": (1, 19), "method": (0, 2), "attempts": (0, 6), "end_reason": (0, 19),
+              "end": (0, 4), "from_ns": (1, 2**63-1), "after_ns": (1, 2**63-1), "returned": (0, 1)}
+    for line in raw.splitlines():
+        value = re.fullmatch(rb"INSTRUMENTATION_STATUS: (\w+)=([0-9]{1,19})", line)
+        if value:
+            key = value[1].decode("ascii")
+            if key in limits:
+                low, high = limits[key]
+                n = int(value[2])
+                if key in fields or not low <= n <= high:
+                    raise ValueError("invalid observer status")
+                fields[key] = n
+        code = re.fullmatch(rb"INSTRUMENTATION_STATUS_CODE: (10|11|20|21)", line)
+        if code:
+            index = int(code[1])
+            if index in result:
+                raise ValueError("repeated observer status")
+            result[index] = fields
+            fields = {}
+    return result
 
 
-def guarded_direction(tv, visual, key, identity, recorder_active, report=None):
-    # The expected private XML identity is salted independently for each invocation and never exported.
-    # Android holds its native input-focus references in one UiAutomation connection across the input.
+def sampled_result(packet, bracket):
+    if (packet.get("source") != 5 or packet.get("method") not in (1, 2) or
+            not 1 <= packet.get("attempts", 0) <= 6 or not bracket):
+        return 0
+    if not packet.get("from_ns", 2**63) <= bracket[0] <= bracket[1] <= packet.get("after_ns", 0):
+        return 5
+    return packet.get("end", 0)
+
+
+def observe_pair(tv, visual, identity, recorder_active, report):
     nonce = secrets.token_hex(16)
     args = [tv.args.adb, "-s", tv.args.serial, "shell", "am", "instrument", "-w", "-r",
             "-e", "nonce", nonce, "-e", "expected", native_token(identity, nonce),
             "tv.applemusic.checks.focus/.FocusProbe"]
+    sent = [None, None]
+    attempted = [False, False]
+    observed = {}
     with tempfile.TemporaryDirectory(dir=tv.out) as directory:
         log = Path(directory) / "observer"
         with log.open("wb") as store:
             proc = subprocess.Popen(args, stdout=store, stderr=subprocess.STDOUT)
-            bracket = None
             try:
-                deadline = time.monotonic() + 20
-                while proc.poll() is None and time.monotonic() < deadline:
+                deadline = time.monotonic() + 45
+                while time.monotonic() < deadline:
                     if log.stat().st_size > 8192:
-                        return 1, 0, bracket
-                    sample = log.read_bytes()
-                    if (b"INSTRUMENTATION_STATUS: ready=1" in sample and
-                            re.search(rb"(?m)^INSTRUMENTATION_STATUS_CODE: 1\r?$", sample)):
-                        if proc.poll() is None and recorder_active() and app_window(tv):
-                            bracket = visual.inject(tv, ["KEYCODE_DPAD_" + key.upper()], False, [])[0]
+                        break
+                    raw = log.read_bytes()
+                    observed = packets(raw)
+                    for index, key in enumerate(KEYS):
+                        ready, done = observed.get(10 + index), observed.get(20 + index)
+                        if done is not None or attempted[index] or not ready:
+                            continue
+                        attempted[index] = True
+                        if (ready.get("source") != 5 or ready.get("method") not in (1, 2) or
+                                not 1 <= ready.get("attempts", 0) <= 6):
+                            continue
+                        if index and sampled_result(observed.get(20, {}), sent[0]) != 2:
+                            continue
+                        if proc.poll() is not None or not recorder_active() or not app_window(tv):
+                            continue
+                        # Never honor a stale ready packet, even if the host was temporarily unscheduled.
+                        age_ns = device_ns(tv, visual) - ready.get("from_ns", 0)
+                        if not -10*NS_MS <= age_ns <= 650*NS_MS or not recorder_active():
+                            continue
+                        if 20 + index in packets(log.read_bytes()):
+                            continue
+                        sent[index] = visual.inject(tv, ["KEYCODE_DPAD_" + key.upper()], False, [])[0]
+                        report["direction_inputs"] += 1
+                    if proc.poll() is not None:
+                        # The pipe can finish between reading the last status and polling the child.
+                        observed = packets(log.read_bytes())
                         break
                     time.sleep(0.045)
-                try:
-                    proc.wait(timeout=max(1, deadline - time.monotonic()))
-                except subprocess.TimeoutExpired:
-                    return 1, 0, bracket
-                if proc.returncode or log.stat().st_size > 8192:
-                    return 1, 0, bracket
-                observed = parse_native(log.read_bytes())
-                if report is not None:
-                    report[key + "_native_method"] = observed.get("method", 0)
-                    report[key + "_native_tries"] = observed.get("attempts", 0)
-                    report[key + "_native_post_reason"] = observed.get("end_reason", 0)
-                source = observed.get("source", 1)
-                if source != 5 or bracket is None:
-                    return source, 0, bracket
-                if not (observed.get("from_ns", 2**63) <= bracket[0] <= bracket[1] <=
-                        observed.get("after_ns", 0)):
-                    return source, 5, bracket
-                return source, observed["end"], bracket
             finally:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=5)
+    for index, key in enumerate(KEYS):
+        packet = observed.get(20 + index)
+        if packet is None and index == 1 and not sent[1]:
+            continue
+        packet = packet or {}
+        report[key + "_native_method"] = packet.get("method", 0)
+        report[key + "_native_tries"] = packet.get("attempts", 0)
+        report[key + "_native_post_reason"] = packet.get("end_reason", 0)
+        report[key + "_native_source"] = packet.get("source", 1)
+        end = sampled_result(packet, sent[index])
+        report[key + "_native_end"] = end
+        report[key + "_guard"] = 18 if not sent[index] else 16 if end in (1, 2) else 19
+        report[key + "_outcome"] = 2 if not sent[index] else 3 if end == 2 else 4 if end == 1 else 7
+        if index and packet.get("returned") == 1 and end == 2 and report["down_native_end"] == 2:
+            report["round_trips_observed"] = 1
+    return [bracket for bracket in sent if bracket]
 
 
 def drive(tv, visual, report, recorder_active):
-    events = []
-    previous = None
-    for index, key in enumerate(KEYS):
-        outcome_key, guard_key = key + "_outcome", key + "_guard"
-        if not recorder_active():
-            report[guard_key] = 12
+    # One initial XML calibration, then exclusively ONE continuously connected native observer.
+    # Every source and the optional inverse step require complete independent native risk sweeps.
+    if not recorder_active() or not app_window(tv):
+        report["down_guard"] = 12 if not recorder_active() else 1
+        return []
+    for attempt in (1, 2):
+        report["initial_xml_attempts"] = attempt
+        state, reason = observation(tv, report)
+        if state is not None or reason != 2 or attempt == 2:
             break
-        if not app_window(tv):
-            report[outcome_key] = report[guard_key] = 1
-            break
-        first, reason = observation(tv, report if index == 0 else None)
-        if first is None:
-            report[outcome_key], report[guard_key] = 2, reason
-            break
-        before, reason = observation(tv)
-        if before is None:
-            report[outcome_key], report[guard_key] = 2, reason
-            break
-        if index == 0:
-            report["first_candidate_list_changed"] = int(first[0] != before[0])
-            report["first_candidate_count_changed"] = int(len(first[0]) != len(before[0]))
-            report["first_candidate_roles_changed"] = int([x[:2] for x in first[0]] != [x[:2] for x in before[0]])
-            report["first_current_changed"] = int(first[1] != before[1])
-        if first[1] != before[1] or before[1] is None:
-            report[outcome_key], report[guard_key] = 2, 15
-            break
-        if not app_window(tv):
-            report[outcome_key], report[guard_key] = 1, 14
-            break
-        if not recorder_active():
-            report[guard_key] = 12
-            break
-        source, native_end, bracket = guarded_direction(tv, visual, key, before[1], recorder_active, report)
-        report[key + "_native_source"] = source
-        report[key + "_native_end"] = native_end
-        if bracket is None:
-            report[outcome_key], report[guard_key] = 2, 18
-            break
-        report[guard_key] = 16
-        events.append(bracket)
-        report["direction_inputs"] += 1
-        tv.shell("sleep", "0.7", timeout=5)
-        after, reason = observation(tv)
-        if after is None:
-            report[key + "_outcome"], report[guard_key] = 5, reason
-            break
-        old, new = before[1], after[1]
-        if native_end not in (1, 2):
-            report[outcome_key], report[guard_key] = 7, 19
-            break
-        outcome = 3 if native_end == 2 else 4
-        report[key + "_outcome"] = outcome
-        named = before[2] and after[2] and before[0] == after[0] and old != new
-        if index % 2 and named and previous and outcome == 3 and previous == (new, old, before[0]):
-            report["round_trips_observed"] += 1
-        previous = (old, new, before[0]) if outcome == 3 and named else None
-    return events
+        time.sleep(0.3)
+    if state is None or state[1] is None:
+        report["down_guard"] = reason if state is None else 15
+        report["down_outcome"] = 2
+        return []
+    return observe_pair(tv, visual, state[1], recorder_active, report)
 
 
 def frame_counts(frames):
