@@ -1,1 +1,1 @@
-Request: W17 calibrated directional guard diagnostics and cold-launch frame analysis.
+Request: strict W17 crash correlation and direct Android focus node verification on one Google TV emulator.

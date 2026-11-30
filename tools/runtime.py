@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from crash_summary import mark, summarize
 
 
 SERIAL = "emulator-5554"
@@ -97,6 +98,8 @@ def device_run(harness, source, private, out, result):
     )
     report = {"armv7_jni": "not-run", "app_launch": "not-run", "cases": []}
     tv = harness.Tv(args, out, report)
+    timeline = private / "crash-timeline.jsonl"
+    os.environ["W17_CRASH_TIMELINE"] = str(timeline)
     result["stage"] = "fixture"
     harness.require(harness.file_hash(args.apk) == FIXTURE_SHA, "fixture identity mismatch")
     badging = harness.decoded(harness.command([args.aapt, "dump", "badging", str(args.apk)]).stdout)
@@ -113,13 +116,23 @@ def device_run(harness, source, private, out, result):
             result["stage"] = "jni"
             tv.run_probe()
             result["armv7_jni"] = True
+            result["stage"] = "focus-probe"
+            focus_install = tv.adb("install", "--no-streaming", str(private / "focus-probe.apk"),
+                                   timeout=65, check=False)
+            harness.require(focus_install.returncode == 0 and
+                            focus_install.stdout.strip().splitlines()[-1:] == [b"Success"],
+                            "Focus observer could not be installed")
+            result["focus_observer_installed"] = True
             result["stage"] = "install-launch"
+            mark(tv, "before-install")
             tv.run_app([], args.apk, harness.PACKAGE)
+            mark(tv, "after-initial-launch")
             result["stage"] = "installed-digest"
             tv.require_installed_fixture(harness.PACKAGE, FIXTURE_SHA)
             result["installed_sha256_match"] = True
             result["stage"] = "visual"
             run_visual(harness, tv, component, source, private, result)
+            mark(tv, "after-visual")
             result["stage"] = "post-visual"
             harness.require(bool(tv.shell("pidof", harness.PACKAGE, check=False)), "app process absent")
             result["process_after_capture"] = True
@@ -142,7 +155,14 @@ def device_run(harness, source, private, out, result):
                     for name, code in (("ANR", "anr"), ("Java/process crash", "process_crash"),
                                        ("native crash", "native_crash"), ("native loading error", "native_load")):
                         result[code] = name in seen
-                tv.close()
+                try:
+                    if (out / "logcat.txt").is_file():
+                        try:
+                            result["crash_detail"] = summarize(out / "logcat.txt", timeline, source)
+                        except (OSError, ValueError, TypeError):
+                            result["crash_detail"] = {"classification_available": False}
+                finally:
+                    tv.close()
     result["stage"] = "kvm-evidence"
     harness.require(result["kvm_guest_vm"], "KVM guest context unavailable")
     result["stage"] = "complete"

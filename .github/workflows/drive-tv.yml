@@ -66,6 +66,7 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -accel-check
           printf 'no\n' | avdmanager create avd --name apple-tv-private --package "$TV_IMAGE" --device tv_1080p
           source/tools/android_tv_probe/build.sh "$RUNNER_TEMP/w17-private/arm-probe.apk"
+          bash tools/focus-probe/build.sh "$RUNNER_TEMP/w17-private/focus-probe.apk"
 
       - name: Obtain short-lived read-only Drive token
         id: auth

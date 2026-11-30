@@ -14,4 +14,16 @@ Der Job prüft KVM am Gastprozess, den tatsächlichen ARMv7-JNI-Aufruf, die Neui
 
 Die numerischen Videobefunde zeigen Bildabstände, sichtbare Bildänderungen und die zeitliche Abdeckung der Eingaben. Eine Bildänderung allein belegt keinen Fokuswechsel. Ein gesetztes Oberflächenmerkmal bezeichnet ein erkanntes Element im UI-Baum. Die formale Abnahme einzelner Navigationskriterien erfordert eigene Sollwerte und bestätigte Ausgangs- und Endzustände.
 
-Der öffentliche Lauf gibt feste Prüfstatus und begrenzte Messwerte aus. APK, Aufnahmen, UI-Hierarchien, Logcat und weitere Rohbelege verbleiben im flüchtigen Runner und werden dort entfernt. Das Dienstkonto benötigt keine Drive-Schreibrechte.
+Der öffentliche Lauf gibt feste Prüfstatus und begrenzte Messwerte aus. APK, Aufnahmen, UI-Hierarchien, Logcat und weitere Rohbelege verbleiben im flüchtigen Runner und werden dort entfernt. Der App-Lauf verwendet ausschließlich den schreibgeschützten Drive-Scope.
+
+## Synthetischer Rückkanal
+
+Der explizite Modus `synthetic-return` startet keinen Emulator. Er ist auch durch den exakten Testmarker `Request: synthetic return slot only` auslösbar. Er sucht mit dem Read-only-Token den eigens freigegebenen synthetischen Slot und verlangt die ursprünglichen Metadaten. Zum Lesen der ursprünglichen Bytes und für das mögliche Überschreiben dieses einen Testmarkers verwendet er separat den engeren Scope `drive.file`. Der öffentliche Quelltext enthält ausschließlich den festen synthetischen Ersatzinhalt.
+
+Im [ersten Rückkanaltest](https://github.com/ecora2003-max/Apple-TV-Tests/actions/runs/46335580201) bestätigte der Read-only-Token die erwarteten Metadaten und Bearbeitungsberechtigung. Der `drive.file`-Token erhielt beim Lesen des ursprünglichen Inhalts HTTP 404. Der Test endete vor dem Schreibaufruf. Ein Rücktransfer von App-Aufnahmen ist weiterhin offen.
+
+## W17-Laufnachweise
+
+- [Neuinstallation und Leanback-Start](https://github.com/ecora2003-max/Apple-TV-Tests/actions/runs/46334513512) mit bestandenem ARMv7-JNI-Test und unauffälliger Crash-/ANR-Suche.
+- [Erste echte Kaltstartaufnahme](https://github.com/ecora2003-max/Apple-TV-Tests/actions/runs/46334919790) mit 93 dekodierten Bildern in 9,96 Sekunden. Der Fokus-Guard hielt vor der ersten Richtungstaste an.
+- [Guard-Kalibrierung](https://github.com/ecora2003-max/Apple-TV-Tests/actions/runs/46335673320) mit 109 Bildern. Die Kandidatenliste veränderte sich zwischen UI-Abfragen. Es wurde keine Richtungstaste gesendet. Im Diagnosezeitraum erkannte der Harness ein Prozess-Crashsignal, am Ende der Aufnahme lief die App wieder. Der damalige Prüfstand konnte Ursache und Prozessphase nicht zuordnen.

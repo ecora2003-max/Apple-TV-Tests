@@ -2,11 +2,14 @@
 """Measure a cold relaunch and directional inputs. Only bounded aggregate observations may leave the runner."""
 import argparse
 import bisect
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import secrets
+import subprocess
 import signal
 import sys
 import tempfile
@@ -40,7 +43,13 @@ LIMITS = {
     "gdpr_fragment_seen": 1, "offer_fragment_seen": 1, "home_fragment_seen": 1,
     "search_fragment_seen": 1, "child_terms_fragment_seen": 1, "privacy_required_flag": 1,
     "cleanup_ok": 1, "completed": 1,
-    **{key + "_guard": 17 for key in KEYS},
+    **{key + "_guard": 19 for key in KEYS},
+    **{key + "_native_source": 8 for key in KEYS},
+    **{key + "_native_end": 5 for key in KEYS},
+    "first_focus_has_resource": 1, "first_focus_has_label": 1, "first_focus_clickable": 1,
+    "first_focus_class": 12, "first_candidate_list_changed": 1,
+    "first_candidate_count_changed": 1, "first_candidate_roles_changed": 1,
+    "first_current_changed": 1,
     **{key + "_outcome": 7 for key in KEYS},
 }
 
@@ -200,6 +209,17 @@ def inventory(root, report):
                   first_edit_control=int(3 in kinds), first_range_control=int(4 in kinds),
                   first_checkable_control=int(5 in kinds),
                   first_focus_kind=control_kind(focused[0]) if len(focused) == 1 else 8 if focused else 0)
+    if len(focused) == 1:
+        focus = focused[0]
+        classes = ("android.view.View", "android.view.ViewGroup", "android.widget.FrameLayout",
+                   "android.widget.LinearLayout", "android.widget.ScrollView", "android.widget.HorizontalScrollView",
+                   "android.widget.ListView", "android.widget.GridView", "androidx.recyclerview.widget.RecyclerView",
+                   "androidx.compose.ui.platform.AndroidComposeView", "androidx.compose.ui.platform.ComposeView")
+        name = focus.get("class")
+        report.update(first_focus_class=classes.index(name) + 1 if name in classes else 12,
+                      first_focus_has_resource=int(bool(focus.get("resource-id"))),
+                      first_focus_has_label=int(bool(focus.get("text") or focus.get("content-desc"))),
+                      first_focus_clickable=int(focus.get("clickable") == "true"))
     report["offer_close_marker"] = int(all(f"{PACKAGE}:id/{member}" in ids
                                           for member in ("offers_main", "close_button", "offer_btn")))
     for name, members in markers.items():
@@ -227,6 +247,70 @@ def device_ns(tv, visual):
     return visual.clock_ns(tv.shell("cat", "/proc/uptime"))
 
 
+def native_token(identity, nonce):
+    digest = hashlib.sha256(nonce.encode("ascii"))
+    for value in identity:
+        data = value.encode("utf-8")
+        digest.update(len(data).to_bytes(4, "big"))
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def parse_native(raw):
+    values = {}
+    limits = {"source": (1, 6), "end": (0, 4), "from_ns": (1, 2**63-1), "after_ns": (1, 2**63-1)}
+    for key, (low, high) in limits.items():
+        hits = re.findall(rb"(?m)^INSTRUMENTATION_RESULT: " + key.encode() + rb"=([0-9]{1,19})\r?$", raw)
+        if len(hits) == 1 and low <= int(hits[0]) <= high:
+            values[key] = int(hits[0])
+    good = re.search(rb"(?m)^INSTRUMENTATION_CODE: -1\r?$", raw) and {"source","end"} <= values.keys()
+    return values if good else {}
+
+
+def guarded_direction(tv, visual, key, identity, recorder_active):
+    # The expected private XML identity is salted independently for each invocation and never exported.
+    # Android holds its native input-focus references in one UiAutomation connection across the input.
+    nonce = secrets.token_hex(16)
+    args = [tv.args.adb, "-s", tv.args.serial, "shell", "am", "instrument", "-w", "-r",
+            "-e", "nonce", nonce, "-e", "expected", native_token(identity, nonce),
+            "tv.applemusic.checks.focus/.FocusProbe"]
+    with tempfile.TemporaryDirectory(dir=tv.out) as directory:
+        log = Path(directory) / "observer"
+        with log.open("wb") as store:
+            proc = subprocess.Popen(args, stdout=store, stderr=subprocess.STDOUT)
+            bracket = None
+            try:
+                deadline = time.monotonic() + 20
+                while proc.poll() is None and time.monotonic() < deadline:
+                    if log.stat().st_size > 8192:
+                        return 1, 0, bracket
+                    sample = log.read_bytes()
+                    if (b"INSTRUMENTATION_STATUS: ready=1" in sample and
+                            re.search(rb"(?m)^INSTRUMENTATION_STATUS_CODE: 1\r?$", sample)):
+                        if proc.poll() is None and recorder_active() and app_window(tv):
+                            bracket = visual.inject(tv, ["KEYCODE_DPAD_" + key.upper()], False, [])[0]
+                        break
+                    time.sleep(0.045)
+                try:
+                    proc.wait(timeout=max(1, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    return 1, 0, bracket
+                if proc.returncode or log.stat().st_size > 8192:
+                    return 1, 0, bracket
+                observed = parse_native(log.read_bytes())
+                source = observed.get("source", 1)
+                if source != 5 or bracket is None:
+                    return source, 0, bracket
+                if not (observed.get("from_ns", 2**63) <= bracket[0] <= bracket[1] <=
+                        observed.get("after_ns", 0)):
+                    return source, 5, bracket
+                return source, observed["end"], bracket
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
+
 def drive(tv, visual, report, recorder_active):
     events = []
     previous = None
@@ -246,20 +330,27 @@ def drive(tv, visual, report, recorder_active):
         if before is None:
             report[outcome_key], report[guard_key] = 2, reason
             break
-        if before != first:
-            # Dynamic, unrelated labels may change between samples. Accept only a unique
-            # resource-ID-backed current control with identical class, ID and private labels.
-            if not (first[2] and before[2] and before[1][1] and first[1] == before[1]):
-                report[outcome_key], report[guard_key] = 2, 15 if first[1] != before[1] else 11
-                break
+        if index == 0:
+            report["first_candidate_list_changed"] = int(first[0] != before[0])
+            report["first_candidate_count_changed"] = int(len(first[0]) != len(before[0]))
+            report["first_candidate_roles_changed"] = int([x[:2] for x in first[0]] != [x[:2] for x in before[0]])
+            report["first_current_changed"] = int(first[1] != before[1])
+        if first[1] != before[1] or before[1] is None:
+            report[outcome_key], report[guard_key] = 2, 15
+            break
         if not app_window(tv):
             report[outcome_key], report[guard_key] = 1, 14
             break
         if not recorder_active():
             report[guard_key] = 12
             break
+        source, native_end, bracket = guarded_direction(tv, visual, key, before[1], recorder_active)
+        report[key + "_native_source"] = source
+        report[key + "_native_end"] = native_end
+        if bracket is None:
+            report[outcome_key], report[guard_key] = 2, 18
+            break
         report[guard_key] = 16
-        bracket = visual.inject(tv, ["KEYCODE_DPAD_" + key.upper()], False, [])[0]
         events.append(bracket)
         report["direction_inputs"] += 1
         tv.shell("sleep", "0.7", timeout=5)
@@ -268,16 +359,15 @@ def drive(tv, visual, report, recorder_active):
             report[key + "_outcome"], report[guard_key] = 5, reason
             break
         old, new = before[1], after[1]
-        if old is None and after[2]:
-            outcome = 6
-        elif before[2] and after[2] and before[0] == after[0]:
-            outcome = 4 if old == new else 3
-        else:
-            outcome = 7
+        if native_end not in (1, 2):
+            report[outcome_key], report[guard_key] = 7, 19
+            break
+        outcome = 3 if native_end == 2 else 4
         report[key + "_outcome"] = outcome
-        if index % 2 and previous and outcome == 3 and previous == (new, old, before[0]):
+        named = before[2] and after[2] and before[0] == after[0] and old != new
+        if index % 2 and named and previous and outcome == 3 and previous == (new, old, before[0]):
             report["round_trips_observed"] += 1
-        previous = (old, new, before[0]) if outcome == 3 else None
+        previous = (old, new, before[0]) if outcome == 3 and named else None
     return events
 
 
@@ -353,6 +443,7 @@ def run(args, temp, report):
     sys.path.insert(0, os.environ["W17_HARNESS_TOOLS"])
     import android_tv_visual as visual
     import test_android_tv as technical
+    from crash_summary import mark
 
     if re.fullmatch(r"emulator-[0-9]{4,5}", args.serial) is None:
         raise ValueError("invalid target")
@@ -374,11 +465,13 @@ def run(args, temp, report):
     try:
         with visual.animations(tv):
             report["animations_1x"] = 1
+            mark(tv, "before-force-stop")
             tv.shell("am", "force-stop", PACKAGE)
             if tv.shell("pidof", PACKAGE, check=False):
                 raise ValueError("process still present")
             report["cold_process_absent"] = 1
             with visual.screenrecord(tv, "cold-context", time_limit=140) as (video, active):
+                mark(tv, "before-cold-start")
                 start = device_ns(tv, visual)
                 result = tv.adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c",
                                 "android.intent.category.LEANBACK_LAUNCHER", "-n", shlex.quote(args.component),
@@ -387,6 +480,7 @@ def run(args, temp, report):
                 launched = (not result.returncode and b"Status: ok" in result.stdout and
                             PACKAGE.encode() in result.stdout and
                             bool(tv.shell("pidof", PACKAGE, check=False)))
+                mark(tv, "after-cold-start")
                 report["cold_leanback_started"] = int(launched)
                 if launched:
                     for _ in range(10):
@@ -396,6 +490,7 @@ def run(args, temp, report):
                         time.sleep(0.5)
                     if report["app_window_seen"] and active():
                         events = drive(tv, visual, report, active)
+                mark(tv, "after-inputs")
                 report["end_app_window_seen"] = int(app_window(tv))
                 tv.shell("sleep", "1.250", timeout=5)
             report["mp4_finalized"] = 1
