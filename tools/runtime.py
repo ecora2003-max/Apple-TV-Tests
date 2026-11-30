@@ -85,7 +85,7 @@ def run_visual(harness, tv, component, source, private, result):
         if plan in ("right-only", "top-endpoints"):
             flags.append("--right-only")
         if plan == "top-endpoints":
-            if PIN.label != "U21":
+            if PIN.label not in ("U19", "U21"):
                 raise ValueError("unreviewed endpoint fixture")
             flags.append("--top-endpoints")
     with (tv.out / "visual-debug.log").open("wb") as debug:

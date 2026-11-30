@@ -30,6 +30,7 @@ jobs:
             "calibrate=U21") mode=calibrate; fixture=U21 ;;
             "calibrate-right=U19") mode=calibrate; fixture=U19; direction_plan=right-only ;;
             "calibrate-right=U21") mode=calibrate; fixture=U21; direction_plan=right-only ;;
+            "calibrate-top=U19") mode=calibrate; fixture=U19; direction_plan=top-endpoints ;;
             "calibrate-top=U21") mode=calibrate; fixture=U21; direction_plan=top-endpoints ;;
             "upgrade=TV7-U19") mode=upgrade; fixture=W19 ;;
             "fixture=W17"|"Request: "*) ;;
