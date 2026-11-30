@@ -1,1 +1,1 @@
-Request: W17 fresh install, verified KVM, recorded Leanback cold start and guarded directional input diagnostics.
+Request: synthetic return slot only

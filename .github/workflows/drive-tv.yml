@@ -2,6 +2,14 @@ name: W17 Android TV runtime
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Fixed runtime or disposable synthetic transfer test
+        type: choice
+        default: runtime
+        options:
+          - runtime
+          - synthetic-return
 
 permissions:
   contents: read
@@ -13,7 +21,7 @@ concurrency:
 
 jobs:
   probe:
-    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main'
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && inputs.mode == 'runtime'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -88,3 +96,48 @@ jobs:
       - name: Clear runner-local private evidence
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/w17-private" "$HOME/.android/avd/apple-tv-private.avd" "$HOME/.android/avd/apple-tv-private.ini"
+
+  synthetic-return:
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && inputs.mode == 'synthetic-return'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Checkout fixed synthetic probe
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Obtain read-only slot discovery token
+        id: lookup
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: apple-tv-testing
+          workload_identity_provider: projects/661080022594/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: github-drive-runner@apple-tv-testing.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Select exact disposable synthetic slot
+        env:
+          DRIVE_TOKEN: ${{ steps.lookup.outputs.access_token }}
+        run: python3 -B tools/return_probe.py select "$RUNNER_TEMP/w17-slot"
+      - name: Obtain per-file synthetic write token
+        id: writer
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: apple-tv-testing
+          workload_identity_provider: projects/661080022594/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: github-drive-runner@apple-tv-testing.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/drive.file
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Verify original bytes and replace only the synthetic marker
+        env:
+          DRIVE_TOKEN: ${{ steps.writer.outputs.access_token }}
+        run: python3 -B tools/return_probe.py patch "$RUNNER_TEMP/w17-slot"
+      - name: Clear disposable locator
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/w17-slot"

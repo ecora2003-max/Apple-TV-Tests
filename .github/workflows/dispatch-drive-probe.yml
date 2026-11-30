@@ -11,9 +11,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Dispatch the fixed Drive probe on main
+      - name: Dispatch fixed test mode on main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh workflow run drive-tv.yml --ref main --repo "$GITHUB_REPOSITORY"
-          echo 'Requested Drive transfer probe.'
+          set -euo pipefail
+          marker="$(curl --fail --silent --show-error --retry 2 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/drive-probe-request.txt")"
+          mode=runtime
+          if [[ "$marker" == 'Request: synthetic return slot only' ]]; then
+            mode=synthetic-return
+          fi
+          gh workflow run drive-tv.yml --ref main --repo "$GITHUB_REPOSITORY" --field mode="$mode"
+          echo "Requested fixed test mode: $mode"
