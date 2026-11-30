@@ -1,2 +1,2 @@
-upgrade=U23-U24
-Verify exact signed fixture upgrade and package-manager/app-start continuity; no navigation input.
+observe-focus=U24
+Observe passive native cold-start focus on the exact verified U24; no navigation input or images.
