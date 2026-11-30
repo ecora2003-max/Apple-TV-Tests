@@ -228,6 +228,9 @@ public class ResolverChecks {
         routeRole(u,2,3);
         two.shown=false;
         routeRole(u,2,0);
+        routeRole(u,3,4);
+        root.resource="com.apple.android.music:id/privacy_layout";
+        routeRole(u,3,0);
         System.out.println(count+" production resolver checks passed on host");
     }
 }

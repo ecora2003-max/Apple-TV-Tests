@@ -36,6 +36,7 @@ jobs:
             "calibrate-top=U21") mode=calibrate; fixture=U21; direction_plan=top-endpoints ;;
             "diagnose-top=U21") mode=passive-trace; fixture=U21-DIAG ;;
             "search-route=U21") mode=search-route; fixture=U21-DIAG ;;
+            "new-entry=U22") mode=new-entry-route; fixture=U22-NEW-DIAG ;;
             "upgrade=TV7-U19") mode=upgrade; fixture=W19 ;;
             "upgrade=U21-U22") mode=upgrade; fixture=U22 ;;
             "fixture=W17"|"Request: "*) ;;

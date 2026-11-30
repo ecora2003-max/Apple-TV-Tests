@@ -35,7 +35,7 @@ public final class FocusProbe extends Instrumentation {
         expected = input.getString("expected", "");
         survey = "1".equals(input.getString("survey", ""));
         String route = input.getString("route_probe", "");
-        routeProbe = "1".equals(route) ? 1 : "2".equals(route) ? 2 : 0;
+        routeProbe = "1".equals(route) ? 1 : "2".equals(route) ? 2 : "3".equals(route) ? 3 : 0;
         String plan = input.getString("calibration", "");
         endpoints = "3".equals(plan);
         rightOnly = "2".equals(plan) || endpoints;
@@ -613,6 +613,9 @@ public final class FocusProbe extends Instrumentation {
     private static int routeRole(Found state, int requested) {
         if (state.reason != 5 || state.node == null || state.method != 1 || !ordinary(state.node)) return 0;
         if (state.region == WIDE_TOP) return 1;
+        if (requested == 3 && state.node.isClickable()) {
+            return state.region == 0 || state.region == 8 || state.region == 10 ? 4 : 0;
+        }
         if (requested != 2 || !state.node.isClickable()) return 0;
         if ("dummyView".equals(resource(state.node)) && under(state.node, "floating_search_bar", state.parents)) {
             return 2;

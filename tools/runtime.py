@@ -87,6 +87,10 @@ def run_visual(harness, tv, component, source, private, result):
         if PIN.label != "U21-DIAG":
             raise ValueError("unreviewed search route fixture")
         flags.append("--search-route")
+    elif os.environ.get("TV_MODE") == "new-entry-route":
+        if PIN.label != "U22-NEW-DIAG":
+            raise ValueError("unreviewed New entry fixture")
+        flags.append("--new-entry-route")
     elif os.environ.get("TV_MODE") == "calibrate":
         flags.append("--calibrate")
         plan = os.environ.get("TV_CALIBRATION_PLAN")

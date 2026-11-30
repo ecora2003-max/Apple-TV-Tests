@@ -45,6 +45,9 @@ CALIBRATION_FIXTURES = {
 DIAGNOSTIC_FIXTURE = Fixture("U21-DIAG", "Apple Music TV U21-Diagnose.apk", 94_445_857,
                              "269df3f915453bcc0ab9fc7d616ef39346905cb6fa0c08079b0ac038cb766357",
                              "591c01d5b77108d7b1fd1a500a2f2e08a4614354", "1623", "7.0.0")
+NEW_ENTRY_DIAGNOSTIC = Fixture("U22-NEW-DIAG", "Apple Music TV U22-Einstiegsdiagnose.apk", 94_449_953,
+                               "4f80ec2731ee3bb2f99d9a1c535fa6c1cc91896fa16305f1571ed1078d8e3b28",
+                               "2d5252666a26e112ca5be8f1fb6dffdecd0196c4", "1624", "7.0.0")
 
 U22_UPGRADE_FIXTURES = {
     "baseline": CALIBRATION_FIXTURES["U21"],
@@ -56,6 +59,8 @@ U22_UPGRADE_FIXTURES = {
 
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
+    if os.environ.get("TV_MODE") == "new-entry-route" and key == NEW_ENTRY_DIAGNOSTIC.label:
+        return NEW_ENTRY_DIAGNOSTIC
     if os.environ.get("TV_MODE") == "upgrade" and key == "U22":
         return U22_UPGRADE_FIXTURES["upgrade"]
     if os.environ.get("TV_MODE") in ("passive-trace", "search-route") and key == DIAGNOSTIC_FIXTURE.label:

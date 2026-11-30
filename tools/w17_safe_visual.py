@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 from fixtures import selected
 from focus_calibration import METRIC_LIMITS
+from new_entry_route import NEW_LIMITS, drive_new_entry
 from search_route import ROUTE_LIMITS, drive_search
 
 PACKAGE = "com.apple.android.music"
@@ -104,6 +105,8 @@ PASSIVE_LIMITS = {**LIMITS, "passive_trace": 1, "trace_context_screens": 2, "tra
                   "direction_inputs": 0}
 SEARCH_LIMITS = {**LIMITS, **ROUTE_LIMITS, "direction_inputs": 7,
                  "sampled_input_windows": 8, "moving_input_windows": 8}
+NEW_ENTRY_LIMITS = {**LIMITS, **NEW_LIMITS, "direction_inputs": 6,
+                    "sampled_input_windows": 6, "moving_input_windows": 6}
 
 
 def unique_map(pairs):
@@ -116,7 +119,9 @@ def unique_map(pairs):
 def check_report(report):
     limits = LIMITS
     if type(report) is dict:
-        if "search_route" in report:
+        if "new_entry_route" in report:
+            limits = NEW_ENTRY_LIMITS
+        elif "search_route" in report:
             limits = SEARCH_LIMITS
         elif "passive_trace" in report:
             limits = PASSIVE_LIMITS
@@ -720,6 +725,9 @@ def run(args, temp, report):
                     elif report["app_window_seen"] and active() and args.search_route:
                         events = drive_search(tv, sys.modules[__name__], visual, active, report, temp,
                                               Path(os.environ["W17_CRASH_TIMELINE"]))
+                    elif report["app_window_seen"] and active() and args.new_entry_route:
+                        events = drive_new_entry(tv, sys.modules[__name__], visual, active, report, temp,
+                                                 Path(os.environ["W17_CRASH_TIMELINE"]))
                     elif report["app_window_seen"] and active():
                         plan = RIGHT_ONLY if args.right_only else CALIBRATION_KEYS
                         events = drive(tv, visual, report, active, steps, plan, endpoint_capture)
@@ -754,21 +762,26 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--passive-top-trace", action="store_true")
     modes.add_argument("--search-route", action="store_true")
+    modes.add_argument("--new-entry-route", action="store_true")
     args = parser.parse_args()
     if args.right_only and not args.calibrate:
         parser.error("Right-only requires calibration")
     if args.top_endpoints and not args.right_only:
         parser.error("Endpoint capture requires the fixed Right-only plan")
-    if (args.passive_top_trace or args.search_route) and args.calibrate:
+    if (args.passive_top_trace or args.search_route or args.new_entry_route) and args.calibrate:
         parser.error("Diagnostic modes have their own input protocol")
+    if args.new_entry_route and selected().label != "U22-NEW-DIAG":
+        parser.error("New entry requires the fixed diagnostic fixture")
     os.umask(0o077)
-    limits = SEARCH_LIMITS if args.search_route else PASSIVE_LIMITS if args.passive_top_trace else (
-        CALIBRATION_LIMITS if args.calibrate else LIMITS)
+    limits = NEW_ENTRY_LIMITS if args.new_entry_route else SEARCH_LIMITS if args.search_route else (
+        PASSIVE_LIMITS if args.passive_top_trace else CALIBRATION_LIMITS if args.calibrate else LIMITS)
     report = dict.fromkeys(limits, 0)
     if args.passive_top_trace:
         report["passive_trace"] = 1
     if args.search_route:
         report["search_route"] = 1
+    if args.new_entry_route:
+        report["new_entry_route"] = 1
     if args.calibrate:
         report["live_calibration"] = 3 if args.top_endpoints else 2 if args.right_only else 1
     try:

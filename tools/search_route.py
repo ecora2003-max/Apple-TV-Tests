@@ -188,7 +188,7 @@ def verified_right(events, previous, following):
                for event in events)
 
 
-def parse_native_probe(raw):
+def parse_native_probe(raw, roles=(1, 2, 3)):
     if len(raw) > 4096 or raw.splitlines()[-1:] != [b"INSTRUMENTATION_CODE: -1"]:
         return None
     required = {"source", "method", "attempts", "role", "clickable", "confirmed_ns"}
@@ -203,16 +203,17 @@ def parse_native_probe(raw):
     if not required <= fields.keys():
         return None
     if not (fields["source"] == 5 and fields["method"] == 1 and 3 <= fields["attempts"] <= 6 and
-            1 <= fields["role"] <= 3 and
+            fields["role"] in roles and
             fields["clickable"] in (0, 1) and 0 < fields["confirmed_ns"] < 2**63):
         return None
     return fields
 
 
-def confirmed_native(tv, landing=False):
-    probe = tv.adb("shell", "am", "instrument", "-w", "-r", "-e", "route_probe", "2" if landing else "1",
+def confirmed_native(tv, landing=False, new_entry=False):
+    mode = "3" if new_entry else "2" if landing else "1"
+    probe = tv.adb("shell", "am", "instrument", "-w", "-r", "-e", "route_probe", mode,
                    ROUTE_COMPONENT, timeout=10, check=False)
-    return parse_native_probe(probe.stdout) if not probe.returncode else None
+    return parse_native_probe(probe.stdout, (1, 4) if new_entry else (1, 2, 3)) if not probe.returncode else None
 
 
 def landing_markers(root):
@@ -302,10 +303,15 @@ def drive_search(tv, runner, visual, active, report, target, timeline):
     return events
 
 
-def drive_search_steps(tv, runner, visual, active, report, target, timeline, events):
+def drive_search_steps(tv, runner, visual, active, report, target, timeline, events,
+                       goal="SEARCH", prepare_goal=None, complete_goal=None, start_guard=None):
+    if goal != "SEARCH" and (goal != "NEW" or prepare_goal is None or complete_goal is None):
+        raise ValueError("unreviewed toolbar destination")
     context = cold_context(tv, timeline)
     if context is None or not runner.app_window(tv):
         return 1
+    if start_guard is not None and start_guard(context) is None:
+        return 12
     expected_inputs = 0
     previous_role = None
     seen = set()
@@ -324,9 +330,15 @@ def drive_search_steps(tv, runner, visual, active, report, target, timeline, eve
                     not verified_right(inputs[expected_inputs:], previous_role, role)):
                 return 6
             report["route_trace_edges"] += 1
-        center = role[1] == "SEARCH"
-        if stage == len(ORDINALS) - 1 and not center:
+        at_goal = role[1] == goal
+        center = at_goal and goal == "SEARCH"
+        if stage == len(ORDINALS) - 1 and not at_goal:
             return 6
+        ticket = None
+        if at_goal and prepare_goal is not None:
+            ticket = prepare_goal(context)
+            if ticket is None:
+                return 12
         if not save_screen_pair(tv, runner, visual, target, stage):
             return 3
         report["route_valid_screen_pairs"] += 1
@@ -344,6 +356,8 @@ def drive_search_steps(tv, runner, visual, active, report, target, timeline, eve
         report["route_confirmed_steps"] += 1
         report[f"route_step_{stage}"] = ("MENU", "LIBRARY", "NEW", "HOME", "RADIO", "SEARCH").index(
             role[1] if role[0] == "TAB" else role[0]) + 1
+        if at_goal and complete_goal is not None:
+            return complete_goal(context, ticket, role, revision, inputs, native, events)
         expected_inputs = len(inputs)
         if center:
             report["route_center_inputs"] = 1
