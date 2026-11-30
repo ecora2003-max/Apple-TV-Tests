@@ -42,10 +42,15 @@ CALIBRATION_FIXTURES = {
                    "42c074c9d7fefb37fcb4854db294ce3c7082c1c7eca52189e74b766dca2f0278",
                    "b2d12ce401c2cb776ccdc2fec896bd6232b19192", "1623", "7.0.0"),
 }
+DIAGNOSTIC_FIXTURE = Fixture("U21-DIAG", "Apple Music TV U21-Diagnose.apk", 94_445_857,
+                             "269df3f915453bcc0ab9fc7d616ef39346905cb6fa0c08079b0ac038cb766357",
+                             "591c01d5b77108d7b1fd1a500a2f2e08a4614354", "1623", "7.0.0")
 
 
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
+    if os.environ.get("TV_MODE") == "passive-trace" and key == DIAGNOSTIC_FIXTURE.label:
+        return DIAGNOSTIC_FIXTURE
     if os.environ.get("TV_MODE") == "calibrate" and key in CALIBRATION_FIXTURES:
         return CALIBRATION_FIXTURES[key]
     try:

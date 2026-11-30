@@ -99,6 +99,8 @@ CALIBRATION_LIMITS = {
 }
 REGIONS = ("source_before", "source_after", "target_before", "target_after")
 COORDINATES = {region + "_" + side for region in REGIONS for side in ("left", "top", "right", "bottom")}
+PASSIVE_LIMITS = {**LIMITS, "passive_trace": 1, "trace_context_screens": 2, "trace_context_capture_exit": 7,
+                  "direction_inputs": 0}
 
 
 def unique_map(pairs):
@@ -109,7 +111,12 @@ def unique_map(pairs):
 
 
 def check_report(report):
-    limits = CALIBRATION_LIMITS if type(report) is dict and "live_calibration" in report else LIMITS
+    limits = LIMITS
+    if type(report) is dict:
+        if "passive_trace" in report:
+            limits = PASSIVE_LIMITS
+        elif "live_calibration" in report:
+            limits = CALIBRATION_LIMITS
     if type(report) is not dict or set(report) != set(limits):
         raise ValueError("invalid evidence")
     clean = {}
@@ -696,7 +703,16 @@ def run(args, temp, report):
                             report["app_window_seen"] = 1
                             break
                         time.sleep(0.5)
-                    if report["app_window_seen"] and active():
+                    if report["app_window_seen"] and active() and args.passive_top_trace:
+                        observation(tv, report)
+                        if active() and app_window(tv):
+                            now = device_ns(tv, visual)
+                            samples, status = capture_screens(tv, visual, now, now + 7500 * NS_MS)
+                            for index, (_, _, png) in enumerate(samples):
+                                (temp / f"trace-context-{index}.png").write_bytes(png)
+                            report["trace_context_screens"] = len(samples)
+                            report["trace_context_capture_exit"] = status
+                    elif report["app_window_seen"] and active():
                         plan = RIGHT_ONLY if args.right_only else CALIBRATION_KEYS
                         events = drive(tv, visual, report, active, steps, plan, endpoint_capture)
                 mark(tv, "after-inputs")
@@ -727,13 +743,19 @@ def main():
     parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--right-only", action="store_true")
     parser.add_argument("--top-endpoints", action="store_true")
+    parser.add_argument("--passive-top-trace", action="store_true")
     args = parser.parse_args()
     if args.right_only and not args.calibrate:
         parser.error("Right-only requires calibration")
     if args.top_endpoints and not args.right_only:
         parser.error("Endpoint capture requires the fixed Right-only plan")
+    if args.passive_top_trace and args.calibrate:
+        parser.error("Passive trace does not allow calibration inputs")
     os.umask(0o077)
-    report = dict.fromkeys(CALIBRATION_LIMITS if args.calibrate else LIMITS, 0)
+    limits = PASSIVE_LIMITS if args.passive_top_trace else CALIBRATION_LIMITS if args.calibrate else LIMITS
+    report = dict.fromkeys(limits, 0)
+    if args.passive_top_trace:
+        report["passive_trace"] = 1
     if args.calibrate:
         report["live_calibration"] = 3 if args.top_endpoints else 2 if args.right_only else 1
     try:

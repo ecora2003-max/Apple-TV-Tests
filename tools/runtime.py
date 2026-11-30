@@ -79,7 +79,11 @@ def run_visual(harness, tv, component, source, private, result):
     report_path = private / "safe.json"
     env = dict(os.environ, W17_HARNESS_TOOLS=str(source / "tools"))
     flags = []
-    if os.environ.get("TV_MODE") == "calibrate":
+    if os.environ.get("TV_MODE") == "passive-trace":
+        if PIN.label != "U21-DIAG":
+            raise ValueError("unreviewed trace fixture")
+        flags.append("--passive-top-trace")
+    elif os.environ.get("TV_MODE") == "calibrate":
         flags.append("--calibrate")
         plan = os.environ.get("TV_CALIBRATION_PLAN")
         if plan in ("right-only", "top-endpoints"):
@@ -173,6 +177,12 @@ def device_run(harness, source, private, out, result):
                             result["crash_detail"] = summarize(out / "logcat.txt", timeline, source)
                         except (OSError, ValueError, TypeError):
                             result["crash_detail"] = {"classification_available": False}
+                        if os.environ.get("TV_MODE") == "passive-trace":
+                            from passive_top_trace import summary
+                            try:
+                                result["top_trace"] = summary(out / "logcat.txt", timeline)
+                            except (OSError, ValueError, TypeError):
+                                result["top_trace"] = {"pid_window_verified": False}
                 finally:
                     tv.close()
     result["stage"] = "kvm-evidence"
