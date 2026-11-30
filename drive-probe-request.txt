@@ -1,1 +1,1 @@
-Request: synthetic return slot only
+Request: W17 calibrated directional guard diagnostics and cold-launch frame analysis.

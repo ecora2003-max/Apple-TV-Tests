@@ -34,7 +34,13 @@ LIMITS = {
     "first_hierarchy_read": 1, "first_mixed_owners": 1, "first_app_nodes": 255,
     "first_focusable": 255, "first_focused": 255, "welcome_marker": 1, "privacy_marker": 1,
     "terms_marker": 1, "signin_marker": 1, "navigation_marker": 1,
+    "offer_layout_marker": 1, "offer_close_marker": 1, "first_password_control": 1,
+    "first_web_control": 1, "first_edit_control": 1, "first_range_control": 1,
+    "first_checkable_control": 1, "first_focus_kind": 8, "fragment_dump_ok": 1,
+    "gdpr_fragment_seen": 1, "offer_fragment_seen": 1, "home_fragment_seen": 1,
+    "search_fragment_seen": 1, "child_terms_fragment_seen": 1, "privacy_required_flag": 1,
     "cleanup_ok": 1, "completed": 1,
+    **{key + "_guard": 17 for key in KEYS},
     **{key + "_outcome": 7 for key in KEYS},
 }
 
@@ -78,27 +84,98 @@ def app_window(tv):
     return False
 
 
-def focus_state(root):
+# Guard reasons: 0 not evaluated; 1 external window; 2 no hierarchy; 3 mixed/unknown owners;
+# 4 password; 5 web content; 6 editable content; 7 active range; 8 active checkable;
+# 9 no eligible candidates; 10 ambiguous or ineligible focus; 11 unstable identity;
+# 12 recording stopped; 13 untrusted focus amid interactive form controls; 14 window changed;
+# 15 conflicting focus between snapshots; 16 safe; 17 observation error.
+def control_kind(node):
+    cls = node.get("class", "").rsplit(".", 1)[-1]
+    if node.get("password") == "true":
+        return 1
+    if cls == "WebView":
+        return 2
+    if cls in {"EditText", "AutoCompleteTextView", "MultiAutoCompleteTextView"}:
+        return 3
+    if cls in {"SeekBar", "NumberPicker", "Spinner", "RatingBar", "AbsSeekBar"}:
+        return 4
+    if node.get("checkable") == "true" or cls in {"Switch", "SwitchCompat", "CompoundButton",
+                                                  "RadioButton", "CheckBox", "ToggleButton"}:
+        return 5
+    if cls in {"Button", "TextView", "ImageButton", "ImageView", "CustomTextButton", "CustomTextView"}:
+        return 6
+    return 7
+
+
+def inspect_focus(root):
     nodes = list(root.iter("node"))
-    # Disallow mixed owners, ranges/edits/web content and checkable targets before any injection.
     if not nodes or any(n.get("package") != PACKAGE for n in nodes):
-        return None
-    if any(n.get("password") == "true" or n.get("checkable") == "true" or
-           n.get("class", "").rsplit(".", 1)[-1] in
-           {"WebView", "EditText", "SeekBar", "NumberPicker", "Spinner", "RatingBar", "AutoCompleteTextView"}
-           for n in nodes):
-        return None
+        return None, 3
+    kinds = {n: control_kind(n) for n in nodes}
+    for kind, reason in ((1, 4), (2, 5), (3, 6)):
+        if kind in kinds.values():
+            return None, reason
     candidates = [n for n in nodes if n.get("enabled") == "true" and n.get("focusable") == "true"]
     focused = [n for n in nodes if n.get("focused") == "true"]
-    if not candidates or len(focused) > 1 or (focused and focused[0] not in candidates):
-        return None
-    # Private in-memory identity only. Never export labels, IDs, coordinates, or their hashes.
+    if not candidates:
+        return None, 9
+    if len(focused) > 1 or (focused and focused[0] not in candidates):
+        return None, 10
+
     def identity(node):
         return tuple(node.get(k, "") for k in ("class", "resource-id", "text", "content-desc"))
     identities = tuple(identity(n) for n in candidates)
     current = identity(focused[0]) if focused else None
     distinct = current is not None and any(current[1:]) and identities.count(current) == 1
-    return identities, current, distinct
+    if any(kind in (4, 5) for kind in kinds.values()):
+        if not focused:
+            return None, 13
+        parents = {child: parent for parent in nodes for child in parent if child.tag == "node"}
+        focus = focused[0]
+        branch = list(focus.iter("node"))
+        ancestor = focus
+        while ancestor in parents:
+            ancestor = parents[ancestor]
+            branch.append(ancestor)
+        for kind, reason in ((4, 7), (5, 8)):
+            if any(kinds[node] == kind for node in branch):
+                return None, reason
+        # Permit a pure directional gesture only from a unique ordinary focus target outside
+        # every range/checkable subtree. The next input gets its own full before/after guards.
+        if kinds[focus] != 6 or not distinct or focus.get("clickable") != "true":
+            return None, 13
+    return (identities, current, distinct), 16
+
+
+def focus_state(root):
+    return inspect_focus(root)[0]
+
+
+def fragment_inventory(tv, report):
+    # Inspect only fixed diagnostic class tokens in the private Activity dump. A mention is
+    # NOT proof that a fragment currently owns focus and never authorizes input.
+    try:
+        dump = tv.shell("dumpsys", "activity", "top", timeout=12)
+    except Exception:
+        return
+    sections = re.split(r"(?m)^\s*ACTIVITY ", dump)[1:]
+    current = [section for section in sections if section.startswith(PACKAGE + "/")]
+    if not current:
+        return
+    text = "\n".join(current)
+    report["fragment_dump_ok"] = 1
+    markers = {
+        "gdpr_fragment_seen": ("WhatsNewAndGDPRFragment",),
+        "offer_fragment_seen": ("GoogleWelcomeUpsellFragment", "WelcomeUpsellFragment"),
+        "home_fragment_seen": ("ListenNowFragment",),
+        "search_fragment_seen": ("SearchLandingFragment",),
+        "child_terms_fragment_seen": ("ChildAccountCreationICloudTermsFragment",
+                                     "ChildAccountCreationITunesTermsFragment"),
+    }
+    for key, classes in markers.items():
+        report[key] = int(any(re.search(r"(?<![\w$])" + name + r"\{", text) for name in classes))
+    report["privacy_required_flag"] = int(bool(report["gdpr_fragment_seen"] and
+                                              re.search(r"\bneeds_privacy_acceptance=true\b", text)))
 
 
 def inventory(root, report):
@@ -109,54 +186,86 @@ def inventory(root, report):
         "welcome_marker": ("welcome_container", "welcome_title", "onboarding_music_note_img"),
         "privacy_marker": ("privacy_layout",), "terms_marker": ("terms_textview",),
         "signin_marker": ("signin_password", "signin_id", "signin_buttons_container"),
-        "navigation_marker": ("bottom_navigation_tabs_frame", "bottom_nav_view"),
+        "navigation_marker": ("bottom_navigation_tabs_frame", "bottom_nav_view", "bottom_navigation_root_flat",
+                              "bottom_navigation_root_stacked", "bottom_navigation"),
+        "offer_layout_marker": ("offers_main", "offers_bg"),
     }
     report.update(first_hierarchy_read=1, first_mixed_owners=int(len(nodes) != len(app)),
                   first_app_nodes=min(255, len(app)),
                   first_focusable=min(255, sum(n.get("enabled") == n.get("focusable") == "true" for n in app)),
                   first_focused=min(255, sum(n.get("focused") == "true" for n in app)))
+    kinds = [control_kind(n) for n in app]
+    focused = [n for n in app if n.get("focused") == "true"]
+    report.update(first_password_control=int(1 in kinds), first_web_control=int(2 in kinds),
+                  first_edit_control=int(3 in kinds), first_range_control=int(4 in kinds),
+                  first_checkable_control=int(5 in kinds),
+                  first_focus_kind=control_kind(focused[0]) if len(focused) == 1 else 8 if focused else 0)
+    report["offer_close_marker"] = int(all(f"{PACKAGE}:id/{member}" in ids
+                                          for member in ("offers_main", "close_button", "offer_btn")))
     for name, members in markers.items():
         report[name] = int(any(f"{PACKAGE}:id/{member}" in ids for member in members))
 
 
 def observation(tv, first_report=None):
-    # App animations can make UIAutomator time out; unavailable hierarchies never authorize input.
     try:
         if not app_window(tv):
-            return None
+            return None, 1
         ui = tv.ui()
-        if not ui or not app_window(tv):
-            return None
+        if not ui:
+            return None, 2
+        if not app_window(tv):
+            return None, 14
         if first_report is not None:
             inventory(ui[0], first_report)
-        return focus_state(ui[0])
+            fragment_inventory(tv, first_report)
+        return inspect_focus(ui[0])
     except Exception:
-        return None
+        return None, 17
 
 
 def device_ns(tv, visual):
     return visual.clock_ns(tv.shell("cat", "/proc/uptime"))
 
 
-def drive(tv, visual, report):
+def drive(tv, visual, report, recorder_active):
     events = []
     previous = None
     for index, key in enumerate(KEYS):
+        outcome_key, guard_key = key + "_outcome", key + "_guard"
+        if not recorder_active():
+            report[guard_key] = 12
+            break
         if not app_window(tv):
-            report[key + "_outcome"] = 1
+            report[outcome_key] = report[guard_key] = 1
             break
-        first = observation(tv, report if index == 0 else None)
-        before = observation(tv) if first is not None else None
-        if before is None or first != before or not app_window(tv):
-            report[key + "_outcome"] = 2
+        first, reason = observation(tv, report if index == 0 else None)
+        if first is None:
+            report[outcome_key], report[guard_key] = 2, reason
             break
+        before, reason = observation(tv)
+        if before is None:
+            report[outcome_key], report[guard_key] = 2, reason
+            break
+        if before != first:
+            # Dynamic, unrelated labels may change between samples. Accept only a unique
+            # resource-ID-backed current control with identical class, ID and private labels.
+            if not (first[2] and before[2] and before[1][1] and first[1] == before[1]):
+                report[outcome_key], report[guard_key] = 2, 15 if first[1] != before[1] else 11
+                break
+        if not app_window(tv):
+            report[outcome_key], report[guard_key] = 1, 14
+            break
+        if not recorder_active():
+            report[guard_key] = 12
+            break
+        report[guard_key] = 16
         bracket = visual.inject(tv, ["KEYCODE_DPAD_" + key.upper()], False, [])[0]
         events.append(bracket)
         report["direction_inputs"] += 1
         tv.shell("sleep", "0.7", timeout=5)
-        after = observation(tv)
+        after, reason = observation(tv)
         if after is None:
-            report[key + "_outcome"] = 5
+            report[key + "_outcome"], report[guard_key] = 5, reason
             break
         old, new = before[1], after[1]
         if old is None and after[2]:
@@ -286,7 +395,7 @@ def run(args, temp, report):
                             break
                         time.sleep(0.5)
                     if report["app_window_seen"] and active():
-                        events = drive(tv, visual, report)
+                        events = drive(tv, visual, report, active)
                 report["end_app_window_seen"] = int(app_window(tv))
                 tv.shell("sleep", "1.250", timeout=5)
             report["mp4_finalized"] = 1
