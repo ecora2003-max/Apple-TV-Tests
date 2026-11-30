@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode, quote
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
@@ -16,7 +17,6 @@ NAME = "Apple Music TV.8.17 Emulator-Test.apk"
 SIZE = 94_949_864
 SHA256 = "1d847db46ee8268d7a9efb1990ff27b70c0ae09279f8e6697b34ab80655b9644"
 CERT = "75e7f7ec88f61c0b35114ec6c63f1c45d20fb7ca733c4a6abb481ad7d72d6ff7"
-PACKAGE = "com.apple.android.music"
 
 
 def require(condition):
@@ -26,26 +26,31 @@ def require(condition):
 
 def fetch(path):
     token = os.environ["DRIVE_TOKEN"]
-    headers = {"Authorization": "Bearer " + token}
+    def open_drive(url):
+        request = Request(url)
+        request.add_unredirected_header("Authorization", "Bearer " + token)
+        return urlopen(request, timeout=60)
+
     query = urlencode({
         "q": f"trashed = false and name = '{NAME}'",
         "fields": "nextPageToken,files(id,size,sha256Checksum)",
         "pageSize": 100,
         "spaces": "drive",
     })
-    with urlopen(Request(DRIVE + "?" + query, headers=headers), timeout=30) as response:
+    with open_drive(DRIVE + "?" + query) as response:
         data = json.loads(response.read(65536))
     require(not data.get("nextPageToken"))
     matches = [item for item in data.get("files", []) if item.get("size") == str(SIZE)]
     require(len(matches) == 1)
     item = matches[0]
     require(item.get("sha256Checksum", SHA256) == SHA256)
+    print("PASS unique W17 Drive metadata", flush=True)
     identifier = item["id"]
     require(re.fullmatch(r"[\w-]+", identifier, re.ASCII))
     media = DRIVE + "/" + quote(identifier, safe="") + "?alt=media"
     size = 0
     digest = hashlib.sha256()
-    with urlopen(Request(media, headers=headers), timeout=60) as response, path.open("xb") as output:
+    with open_drive(media) as response, path.open("xb") as output:
         while chunk := response.read(1 << 20):
             size += len(chunk)
             require(size <= SIZE)
@@ -94,6 +99,9 @@ def main():
             print("PASS authenticated W17 download")
         else:
             verify(args.apk, Path(os.environ["ANDROID_HOME"]))
+    except HTTPError as error:
+        print(f"FAIL W17 fixture {args.action} HTTP {int(error.code)}", file=sys.stderr)
+        return 1
     except Exception:
         print(f"FAIL W17 fixture {args.action}", file=sys.stderr)
         return 1

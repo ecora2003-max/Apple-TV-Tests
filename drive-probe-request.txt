@@ -1,1 +1,1 @@
-Request: install and launch the signed W17 fixture on Google TV API 34, pinned source 93cd61c.
+Request: W17 fresh install, verified KVM, recorded Leanback cold start and guarded directional input diagnostics.
