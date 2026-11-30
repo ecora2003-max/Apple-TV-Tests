@@ -66,6 +66,10 @@ U23_UPGRADE_FIXTURES = {
 
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
+    if os.environ.get("TV_MODE") == "focus-origin":
+        if key == "U23" and os.environ.get("TV_CALIBRATION_PLAN") == "standard" and "TV_UPGRADE_ROLE" not in os.environ:
+            return U23_UPGRADE_FIXTURES["upgrade"]
+        raise ValueError("unsupported focus origin fixture")
     if os.environ.get("TV_MODE") == "new-entry-route" and key == NEW_ENTRY_DIAGNOSTIC.label:
         return NEW_ENTRY_DIAGNOSTIC
     if (key == "U23" and os.environ.get("TV_MODE") == "calibrate"
@@ -87,7 +91,7 @@ def selected():
 
 def transfer_fixture():
     role = os.environ.get("TV_UPGRADE_ROLE")
-    if role is None:
+    if os.environ.get("TV_MODE") == "focus-origin" or role is None:
         return selected()
     key = os.environ.get("TV_FIXTURE")
     if key == "U23" and os.environ.get("TV_MODE") == "upgrade" and role in U23_UPGRADE_FIXTURES:

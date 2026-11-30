@@ -17,10 +17,10 @@ class FixtureIdentityTests(unittest.TestCase):
     def test_upgrade_pair_requires_the_fixed_w19_path(self):
         self.assertEqual(UPGRADE_FIXTURES["baseline"].version_code, "1621")
         self.assertEqual(UPGRADE_FIXTURES["upgrade"].version_code, "1622")
-        with patch.dict(os.environ, {"TV_FIXTURE": "W19", "TV_UPGRADE_ROLE": "baseline"}):
+        with patch.dict(os.environ, {"TV_FIXTURE": "W19", "TV_MODE": "upgrade", "TV_UPGRADE_ROLE": "baseline"}):
             self.assertIs(transfer_fixture(), UPGRADE_FIXTURES["baseline"])
         for wave, role in (("W18", "baseline"), ("W19", "arbitrary")):
-            with self.subTest(wave=wave, role=role), patch.dict(os.environ, {"TV_FIXTURE": wave, "TV_UPGRADE_ROLE": role}):
+            with self.subTest(wave=wave, role=role), patch.dict(os.environ, {"TV_FIXTURE": wave, "TV_MODE": "upgrade", "TV_UPGRADE_ROLE": role}):
                 with self.assertRaises(ValueError):
                     transfer_fixture()
 
@@ -53,9 +53,9 @@ class FixtureIdentityTests(unittest.TestCase):
                 selected()
 
     def test_selectors_are_fixed_and_w18_w19_differ_despite_same_size(self):
-        with patch.dict(os.environ, {"TV_FIXTURE": "W19"}):
+        with patch.dict(os.environ, {"TV_FIXTURE": "W19", "TV_MODE": "runtime"}):
             self.assertIs(selected(), FIXTURES["W19"])
-        with patch.dict(os.environ, {"TV_FIXTURE": "arbitrary"}):
+        with patch.dict(os.environ, {"TV_FIXTURE": "arbitrary", "TV_MODE": "runtime"}):
             with self.assertRaises(ValueError):
                 selected()
         self.assertEqual(FIXTURES["W18"].size, FIXTURES["W19"].size)

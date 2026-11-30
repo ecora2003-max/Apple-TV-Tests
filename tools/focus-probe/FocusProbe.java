@@ -23,6 +23,7 @@ public final class FocusProbe extends Instrumentation {
     private static final int WIDE_TOP = 11;
     private String nonce;
     private String expected;
+    private boolean focusOrigin;
     private boolean survey;
     private boolean calibration;
     private boolean rightOnly;
@@ -33,6 +34,7 @@ public final class FocusProbe extends Instrumentation {
         super.onCreate(input);
         nonce = input.getString("nonce", "");
         expected = input.getString("expected", "");
+        focusOrigin = "1".equals(input.getString("focus_origin", ""));
         survey = "1".equals(input.getString("survey", ""));
         String route = input.getString("route_probe", "");
         routeProbe = "1".equals(route) ? 1 : "2".equals(route) ? 2 : "3".equals(route) ? 3 : 0;
@@ -190,6 +192,10 @@ public final class FocusProbe extends Instrumentation {
     }
 
     private static Found focus(UiAutomation ui, boolean calibration) {
+        return focus(ui, calibration, calibration);
+    }
+
+    private static Found focus(UiAutomation ui, boolean calibration, boolean collectBounds) {
         boolean fresh = ui.clearCache();
         AccessibilityNodeInfo root = ui.getRootInActiveWindow();
         if (root == null || calibration) {
@@ -221,7 +227,7 @@ public final class FocusProbe extends Instrumentation {
         ArrayDeque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
         HashSet<AccessibilityNodeInfo> seen = new HashSet<>();
         Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents = new HashMap<>();
-        Map<AccessibilityNodeInfo, Rect> bounds = calibration ? new HashMap<>() : null;
+        Map<AccessibilityNodeInfo, Rect> bounds = collectBounds ? new HashMap<>() : null;
         RiskSummary risks = new RiskSummary();
         pending.add(root);
         AccessibilityNodeInfo unique = null;
@@ -486,7 +492,86 @@ public final class FocusProbe extends Instrumentation {
         }
     }
 
+    // Only the identifiers of the three known region-8 hosts are distinguished.
+    // 1..3: focused node itself; 4..6: nearest enclosing host in the verified branch.
+    // 7: strict wide-top region; 8: other confirmed region; 0: unavailable.
+    private static int originKind(Found state) {
+        if (state.reason != 5 || state.method != 1 || !state.complete || state.region == 0 || state.region == 7) return 0;
+        if (state.region == WIDE_TOP) return exactTop(state, state.node.getWindowId()) ? 7 : 0;
+        if (state.region != 8) return 8;
+        for (AccessibilityNodeInfo n = state.node; n != null; n = state.parents.get(n)) {
+            int role;
+            switch (value(n.getViewIdResourceName())) {
+                case PACKAGE + ":id/tab_navigation_host": role = 1; break;
+                case PACKAGE + ":id/nested_nav_host_container": role = 2; break;
+                case PACKAGE + ":id/nested_nav_host_fragment": role = 3; break;
+                default: continue;
+            }
+            return n.equals(state.node) ? role : role + 3;
+        }
+        return 0;
+    }
+
+    // An ambiguous, missing or foreign foreground window invalidates the whole pair.
+    private static int originWindow(UiAutomation ui) {
+        if (!ui.clearCache()) return -1;
+        int id = -1;
+        for (AccessibilityWindowInfo w : ui.getWindows()) {
+            if (!w.isFocused()) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (id >= 0 || !w.isActive() || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION ||
+                w.getId() < 0 || root == null || root.getWindowId() != w.getId() ||
+                !PACKAGE.equals(value(root.getPackageName()))) return -1;
+            id = w.getId();
+        }
+        return id;
+    }
+
+    private static boolean belongsToWindow(Found state, int window) {
+        return state.reason != 7 && state.reason != 8 && state.reason != 12 && state.reason != 16 &&
+            (state.node == null || state.node.getWindowId() == window);
+    }
+
+    private static int settledKind(Found earlier, Found later) {
+        int kind = originKind(later);
+        return kind != 0 && kind == originKind(earlier) && later.node.equals(earlier.node) ? kind : 0;
+    }
+
+    private static int[] sampleOrigin(UiAutomation ui) {
+        int window = originWindow(ui);
+        if (window < 0) throw new IllegalStateException();
+        Found first = focus(ui, true, false);
+        if (!belongsToWindow(first, window) || originWindow(ui) != window) throw new IllegalStateException();
+        int initial = originKind(first);
+        for (int i = 0; i < 8; i++) {
+            SystemClock.sleep(250);
+            if (originWindow(ui) != window) throw new IllegalStateException();
+        }
+        Found before = focus(ui, true, false);
+        if (!belongsToWindow(before, window) || originWindow(ui) != window) throw new IllegalStateException();
+        SystemClock.sleep(180);
+        Found after = focus(ui, true, false);
+        if (!belongsToWindow(after, window) || originWindow(ui) != window) throw new IllegalStateException();
+        return new int[] {initial, settledKind(before, after)};
+    }
+
+    private void observeFocusOrigin() {
+        try {
+            int[] roles = sampleOrigin(observer());
+            Bundle packet = new Bundle();
+            number(packet, "initial_origin", roles[0]);
+            number(packet, "settled_origin", roles[1]);
+            finish(Activity.RESULT_OK, packet);
+        } catch (RuntimeException unavailable) {
+            finish(Activity.RESULT_CANCELED, new Bundle());
+        }
+    }
+
     @Override public void onStart() {
+        if (focusOrigin) {
+            observeFocusOrigin();
+            return;
+        }
         if (routeProbe != 0) {
             probeRoute();
             return;

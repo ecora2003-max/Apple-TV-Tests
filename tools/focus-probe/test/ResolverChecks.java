@@ -61,6 +61,105 @@ public class ResolverChecks {
         if(!role.invoke(null,state,mode).equals(expected))throw new AssertionError("expected route role "+expected);
         count++;
     }
+    static void originSamples() throws Exception {
+        final String prefix = "com.apple.android.music:id/";
+        Class<?> probe = Class.forName("tv.applemusic.checks.focus.FocusProbe");
+        Method sample = probe.getDeclaredMethod("sampleOrigin", UiAutomation.class);
+        sample.setAccessible(true);
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo() {
+            @Override public void getBoundsInScreen(android.graphics.Rect unused) {
+                throw new AssertionError("focus-origin requested raw geometry");
+            }
+        };
+        AccessibilityNodeInfo leaf = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo other = new AccessibilityNodeInfo();
+        AccessibilityWindowInfo window = new AccessibilityWindowInfo();
+        UiAutomation ui = new UiAutomation();
+        root.child.add(leaf);
+        root.child.add(other);
+        ui.root = root;
+        window.root = root;
+        ui.wins.add(window);
+        root.direct = leaf;
+        leaf.focus = true;
+        String[] hosts = {"tab_navigation_host", "nested_nav_host_container", "nested_nav_host_fragment"};
+        other.resource = prefix + "top_nav_tabs"; // visible sibling must never win
+        for (int i = 0; i < hosts.length; i++) {
+            root.resource = prefix + hosts[(i + 1) % hosts.length];
+            leaf.resource = prefix + hosts[i];
+            originPair(sample, ui, i + 1, i + 1);
+            root.resource = leaf.resource;
+            leaf.resource = "";
+            originPair(sample, ui, i + 4, i + 4);
+        }
+        leaf.resource = prefix + "top_nav_tabs";
+        originPair(sample, ui, 7, 7);
+        root.resource = prefix + "bottom_navigation";
+        originPair(sample, ui, 0, 0);
+        root.resource = prefix + "top_level_radio_page";
+        leaf.resource = "";
+        originPair(sample, ui, 8, 8);
+        root.direct = null;
+        originPair(sample, ui, 0, 0);
+        root.direct = leaf;
+        other.focus = true;
+        originPair(sample, ui, 0, 0);
+        other.focus = false;
+        leaf.risky = true;
+        originPair(sample, ui, 0, 0);
+        leaf.risky = false;
+        UiAutomation moving = new UiAutomation() {
+            int reads;
+            @Override public AccessibilityNodeInfo getRootInActiveWindow() {
+                if (++reads == 3) { leaf.focus = false; other.focus = true; root.direct = other; }
+                return root;
+            }
+        };
+        moving.root = root;
+        moving.wins.add(window);
+        other.resource = leaf.resource;
+        originPair(sample, moving, 8, 0); // same reported role, different native focused node
+        UiAutomation replacing = new UiAutomation() {
+            int reads;
+            @Override public java.util.List<AccessibilityWindowInfo> getWindows() {
+                window.id = ++reads == 6 ? 10 : 9;
+                return wins;
+            }
+        };
+        replacing.root = root;
+        replacing.wins.add(window);
+        rejectOrigin(sample, replacing);
+        window.id = 9;
+        ui.wins.add(window);
+        rejectOrigin(sample, ui);
+        ui.wins.remove(1);
+        root.pkg = "other.package";
+        rejectOrigin(sample, ui);
+        UiAutomation stale = new UiAutomation() {
+            @Override public boolean clearCache() { return false; }
+        };
+        root.pkg = "com.apple.android.music";
+        stale.root = root;
+        stale.wins.add(window);
+        rejectOrigin(sample, stale);
+    }
+
+    static void originPair(Method sample, UiAutomation ui, int a, int b) throws Exception {
+        int[] pair = (int[]) sample.invoke(null, ui);
+        if (pair[0] != a || pair[1] != b) throw new AssertionError("incorrect passive focus pair");
+        count++;
+    }
+
+    static void rejectOrigin(Method sample, UiAutomation ui) throws Exception {
+        try {
+            sample.invoke(null, ui);
+            throw new AssertionError("accepted a different or ambiguous application window");
+        } catch (InvocationTargetException expected) {
+            if (!(expected.getCause() instanceof IllegalStateException)) throw expected;
+            count++;
+        }
+    }
+
     public static void main(String[] unused) throws Exception {
         UiAutomation u=new UiAutomation();
         verify(u,7,0);
@@ -231,6 +330,7 @@ public class ResolverChecks {
         routeRole(u,3,4);
         root.resource="com.apple.android.music:id/privacy_layout";
         routeRole(u,3,0);
+        originSamples();
         System.out.println(count+" production resolver checks passed on host");
     }
 }
