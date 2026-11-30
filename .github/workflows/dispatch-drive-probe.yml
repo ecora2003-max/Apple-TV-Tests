@@ -1,0 +1,19 @@
+name: Dispatch Drive transfer probe
+on:
+  push:
+    branches: [main]
+    paths: [drive-probe-request.txt]
+permissions:
+  actions: write
+jobs:
+  dispatch:
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Dispatch the fixed Drive probe on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run drive-tv.yml --ref main --repo "$GITHUB_REPOSITORY"
+          echo 'Requested Drive transfer probe.'
