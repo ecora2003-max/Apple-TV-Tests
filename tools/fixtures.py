@@ -71,27 +71,28 @@ U24_SIGNED_IDENTITY: tuple[int, str, str] | None = (94_515_489,
     "0e41d80849bcb874923a031797e072c0bd299ba8")
 
 
-def u24_upgrade_pair():
-    if (os.environ.get("TV_FIXTURE") != "U24" or os.environ.get("TV_MODE") != "upgrade"
-            or os.environ.get("TV_CALIBRATION_PLAN") != "standard"):
-        raise ValueError("unsupported U24 upgrade profile")
+def u24_signed_fixture():
     if U24_SIGNED_IDENTITY is None:
         raise ValueError("U24 signed fixture has not been pinned")
     size, digest, source = U24_SIGNED_IDENTITY
     if (type(size) is not int or size <= 0 or not re.fullmatch(r"[0-9a-f]{64}", digest)
             or not re.fullmatch(r"[0-9a-f]{40}", source) or digest == U23_UPGRADE_FIXTURES["upgrade"].sha256):
         raise ValueError("invalid U24 signed identity")
-    return {
-        "baseline": U23_UPGRADE_FIXTURES["upgrade"],
-        "upgrade": Fixture("U24", "Apple Music TV U24.apk", size, digest, source, "1626", "7.0.0"),
-    }
+    return Fixture("U24", "Apple Music TV U24.apk", size, digest, source, "1626", "7.0.0")
+
+
+def u24_upgrade_pair():
+    if (os.environ.get("TV_FIXTURE") != "U24" or os.environ.get("TV_MODE") != "upgrade"
+            or os.environ.get("TV_CALIBRATION_PLAN") != "standard"):
+        raise ValueError("unsupported U24 upgrade profile")
+    return {"baseline": U23_UPGRADE_FIXTURES["upgrade"], "upgrade": u24_signed_fixture()}
 
 
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
     if os.environ.get("TV_MODE") == "focus-origin":
-        if key == "U23" and os.environ.get("TV_CALIBRATION_PLAN") == "standard" and "TV_UPGRADE_ROLE" not in os.environ:
-            return U23_UPGRADE_FIXTURES["upgrade"]
+        if key == "U24" and os.environ.get("TV_CALIBRATION_PLAN") == "standard" and "TV_UPGRADE_ROLE" not in os.environ:
+            return u24_signed_fixture()
         raise ValueError("unsupported focus origin fixture")
     if key == "U24":
         return u24_upgrade_pair()["upgrade"]

@@ -6,12 +6,12 @@ import unittest
 from unittest.mock import patch
 
 import focus_origin as origin
-from fixtures import selected, transfer_fixture, U23_UPGRADE_FIXTURES
+from fixtures import selected, transfer_fixture
 
 
 COMPONENT = origin.PACKAGE + "/.MainActivity"
 WINDOW = "mCurrentFocus=Window{cafe u0 " + COMPONENT + "}"
-ENV = {"TV_MODE": "focus-origin", "TV_FIXTURE": "U23", "TV_CALIBRATION_PLAN": "standard"}
+ENV = {"TV_MODE": "focus-origin", "TV_FIXTURE": "U24", "TV_CALIBRATION_PLAN": "standard"}
 WIRE = (b"INSTRUMENTATION_RESULT: settled_origin=6\n"
         b"INSTRUMENTATION_RESULT: initial_origin=2\nINSTRUMENTATION_CODE: -1\n")
 
@@ -57,11 +57,16 @@ def check(device):
 class OriginTests(unittest.TestCase):
     def test_verified_fixture_only(self):
         with patch.dict(os.environ, ENV, clear=True):
-            self.assertIs(selected(), U23_UPGRADE_FIXTURES["upgrade"])
-            self.assertIs(transfer_fixture(), selected())
-        for override in ({"TV_FIXTURE": "U22"}, {"TV_FIXTURE": "W19", "TV_UPGRADE_ROLE": "baseline"},
+            fixture = selected()
+            self.assertEqual((fixture.label, fixture.size, fixture.sha256, fixture.source, fixture.version_code), (
+                "U24", 94_515_489, "835b61d8003e0a0abf06db85d818fc9e9afb5809c5dea0194b77d6a71bb8c0a2",
+                "0e41d80849bcb874923a031797e072c0bd299ba8", "1626"))
+            self.assertEqual(transfer_fixture(), fixture)
+            with patch("fixtures.U24_SIGNED_IDENTITY", None), self.assertRaises(ValueError):
+                transfer_fixture()
+        for override in ({"TV_FIXTURE": "U23"}, {"TV_FIXTURE": "U22"}, {"TV_FIXTURE": "W19", "TV_UPGRADE_ROLE": "baseline"},
                          {"TV_CALIBRATION_PLAN": "top-endpoints"}, {"TV_CALIBRATION_PLAN": ""},
-                         {"TV_UPGRADE_ROLE": "upgrade"}):
+                         {"TV_UPGRADE_ROLE": "upgrade"}, {"TV_UPGRADE_ROLE": "baseline"}):
             with self.subTest(override=override), patch.dict(os.environ, ENV | override, clear=True):
                 with self.assertRaises(ValueError):
                     transfer_fixture()
@@ -122,7 +127,10 @@ class OriginTests(unittest.TestCase):
             self.assertNotIn("tools/runtime.py", section)
             self.assertNotIn("tools/upgrade.py", section)
         marker = (repo / ".github/workflows/dispatch-drive-probe.yml").read_text()
-        self.assertIn('"observe-focus=U23") mode=focus-origin; fixture=U23 ;;', marker)
+        self.assertIn('"observe-focus=U24") mode=focus-origin; fixture=U24 ;;', marker)
+        self.assertNotIn('"observe-focus=U23"', marker)
+        self.assertIn("(inputs.mode == 'focus-origin' && inputs.fixture == 'U24' && inputs.direction_plan == 'standard')", flow)
+        self.assertNotIn("inputs.mode == 'focus-origin' && inputs.fixture == 'U23'", flow)
 
 
 if __name__ == "__main__":

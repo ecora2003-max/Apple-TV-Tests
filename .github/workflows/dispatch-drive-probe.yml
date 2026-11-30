@@ -34,7 +34,7 @@ jobs:
             "calibrate-right=U21") mode=calibrate; fixture=U21; direction_plan=right-only ;;
             "calibrate-top=U19") mode=calibrate; fixture=U19; direction_plan=top-endpoints ;;
             "calibrate-top=U21") mode=calibrate; fixture=U21; direction_plan=top-endpoints ;;
-            "observe-focus=U23") mode=focus-origin; fixture=U23 ;;
+            "observe-focus=U24") mode=focus-origin; fixture=U24 ;;
             "calibrate-top=U23") mode=calibrate; fixture=U23; direction_plan=top-endpoints ;;
             "diagnose-top=U21") mode=passive-trace; fixture=U21-DIAG ;;
             "search-route=U21") mode=search-route; fixture=U21-DIAG ;;

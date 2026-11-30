@@ -73,13 +73,13 @@ Der Modus `passive-trace` akzeptiert ausschließlich die separat gepinnte und si
 `new-entry=U22` prüft den Einstieg in „Neu“ mit einer getrennt gepinnten Diagnosefixture. Schon vor der ersten Taste muss der sichtbare native Inhalt einen exakt gebundenen, verfügbaren ersten Eintritt melden. Die App bestätigt jeden tatsächlich vorhandenen Nachbartab bis „Neu“. Aus dem dreifach bestätigten nativen Fokus auf „Neu“ sendet der Test genau ein Runter, wenn der gleiche Eintritt noch gültig ist. Das Ergebnis verlangt die vom App-Graph behandelte Inhaltskante, den bestätigten Fokus desselben Regaltitels oder derselben ersten Karte und einen nativ erkannten Fokus außerhalb der Top-Leiste. Der Lauf sendet kein OK. Video und Bildschirmbilder bleiben im Runner.
 
 
-### Passiver Kaltstart-Fokus auf U23
+### Passiver Kaltstart-Fokus auf U24
 
-Der Modus `focus-origin` ist an die signierte Standard-Fixture U23 und den Plan `standard` gebunden. Nach einer ersten Leanback-Initialisierung startet der Runner dieselbe Installation per Force-Stop und Leanback erneut. Der Observer liest den ersten zugänglichen Eingabefokus nach diesem Start. Nach zwei Sekunden prüft er den Fokus zweimal im Abstand von 180 ms. Die zweite Kategorie setzt denselben bestätigten nativen Knoten bei beiden Lesungen voraus.
+Der Modus `focus-origin` ist an die signierte Standard-Fixture U24 und den Plan `standard` gebunden. Nach einer ersten Leanback-Initialisierung startet der Runner dieselbe Installation per Force-Stop und Leanback erneut. Der Observer liest den ersten zugänglichen Eingabefokus nach diesem Start. Nach zwei Sekunden prüft er den Fokus zweimal im Abstand von 180 ms. Die zweite Kategorie setzt denselben bestätigten nativen Knoten bei beiden Lesungen voraus.
 
 `initial` und `settled` unterscheiden `tab-host`, `nested-container` und `nested-fragment`. Das Präfix `child-of-` bezeichnet ein fokussiertes Kind des jeweils nächsten Hosts. `wide-top` bezeichnet die bestätigte Region der breiten Hauptleiste, `other` eine andere bekannte Region und `unavailable` einen unbestimmten oder gesperrten Befund. Der Runner prüft die einzelne App-PID und das Vordergrundfenster vor und nach der Messung. Der Observer prüft zusätzlich die Fensterkennung während der Messung. Wechselt das beobachtete Fenster oder der Prozess, verwirft der Runner beide Werte. Eine unbestimmte zweite Messung beendet den Lauf erfolglos.
 
-Der künftige feste Dispatcher-Marker lautet `observe-focus=U23`. Der Reader sendet keine Bedieneingaben. Er gibt ausschließlich die Prüfphase, die gemeinsame Prozess-/Fensterbestätigung und die beiden Kategorien aus. Beim U23-Endpunkttest gelten weiterhin dessen eigene Fokus- und Eingabebedingungen.
+Der feste Dispatcher-Marker lautet `observe-focus=U24`. Der Reader sendet keine Bedieneingaben. Er gibt ausschließlich die Prüfphase, die gemeinsame Prozess-/Fensterbestätigung und die beiden Kategorien aus. Die Messung beschreibt die native Startregion dieser Version. Im U23-Lauf 46425485655 ließ sich kein vergleichbares Paar bestätigen.
 
 ### U23→U24
 

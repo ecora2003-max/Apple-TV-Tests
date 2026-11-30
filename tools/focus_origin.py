@@ -1,4 +1,4 @@
-"""Read fixed focus categories from one cold U23 process without interacting with the UI."""
+"""Read fixed focus categories from one cold U24 process without interacting with the UI."""
 
 import argparse
 import json
@@ -9,7 +9,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
-from fixtures import selected, U23_UPGRADE_FIXTURES
+from fixtures import selected, u24_signed_fixture
 
 PACKAGE = "com.apple.android.music"
 OBSERVER = "tv.applemusic.checks.focus/.FocusProbe"
@@ -130,7 +130,7 @@ def main():
     try:
         require(os.environ.get("TV_MODE") == "focus-origin")
         fixture = selected()
-        require(fixture == U23_UPGRADE_FIXTURES["upgrade"])
+        require(fixture == u24_signed_fixture())
         source = args.checkout.resolve(strict=True)
         private = args.private_dir.resolve(strict=True)
         temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
