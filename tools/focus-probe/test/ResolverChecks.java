@@ -51,6 +51,16 @@ public class ResolverChecks {
         if(area.getInt(result)!=expected)throw new AssertionError("expected focus region "+expected);
         count++;
     }
+    static void routeRole(UiAutomation ui,int mode,int expected) throws Exception {
+        Class<?> cls=Class.forName("tv.applemusic.checks.focus.FocusProbe");
+        Method focus=cls.getDeclaredMethod("focus",UiAutomation.class,Boolean.TYPE);
+        focus.setAccessible(true);
+        Object state=focus.invoke(null,ui,true);
+        Method role=cls.getDeclaredMethod("routeRole",state.getClass(),Integer.TYPE);
+        role.setAccessible(true);
+        if(!role.invoke(null,state,mode).equals(expected))throw new AssertionError("expected route role "+expected);
+        count++;
+    }
     public static void main(String[] unused) throws Exception {
         UiAutomation u=new UiAutomation();
         verify(u,7,0);
@@ -200,6 +210,24 @@ public class ResolverChecks {
         region(u,0);
         one.resource="";
         region(u,1);
+        root.resource="";
+        root.direct=one;
+        one.resource="com.apple.android.music:id/top_nav_tabs";
+        routeRole(u,1,1);
+        one.clickable=true;
+        one.resource="com.apple.android.music:id/dummyView";
+        routeRole(u,2,0);
+        root.resource="com.apple.android.music:id/floating_search_bar";
+        routeRole(u,2,2);
+        routeRole(u,1,0);
+        root.resource="com.apple.android.music:id/landing_search_recycler";
+        one.resource="";
+        root.child.remove(two);
+        one.child.add(two);
+        two.resource="com.apple.android.music:id/search_landing_tile_image";
+        routeRole(u,2,3);
+        two.shown=false;
+        routeRole(u,2,0);
         System.out.println(count+" production resolver checks passed on host");
     }
 }

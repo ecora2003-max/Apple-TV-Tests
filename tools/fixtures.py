@@ -49,7 +49,7 @@ DIAGNOSTIC_FIXTURE = Fixture("U21-DIAG", "Apple Music TV U21-Diagnose.apk", 94_4
 
 def selected():
     key = os.environ.get("TV_FIXTURE", "W17")
-    if os.environ.get("TV_MODE") == "passive-trace" and key == DIAGNOSTIC_FIXTURE.label:
+    if os.environ.get("TV_MODE") in ("passive-trace", "search-route") and key == DIAGNOSTIC_FIXTURE.label:
         return DIAGNOSTIC_FIXTURE
     if os.environ.get("TV_MODE") == "calibrate" and key in CALIBRATION_FIXTURES:
         return CALIBRATION_FIXTURES[key]

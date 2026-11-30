@@ -22,6 +22,7 @@ on:
           - runtime
           - calibrate
           - passive-trace
+          - search-route
           - upgrade
           - synthetic-return
           - synthetic-capabilities
@@ -44,7 +45,7 @@ concurrency:
 
 jobs:
   probe:
-    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && (inputs.direction_plan != 'top-endpoints' || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21'))) && ((inputs.mode == 'runtime' && (inputs.fixture == 'W17' || inputs.fixture == 'W18' || inputs.fixture == 'W19')) || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'W19')) || (inputs.mode == 'upgrade' && inputs.fixture == 'W19') || (inputs.mode == 'passive-trace' && inputs.fixture == 'U21-DIAG' && inputs.direction_plan == 'standard'))
+    if: github.repository == 'ecora2003-max/Apple-TV-Tests' && github.ref == 'refs/heads/main' && (inputs.direction_plan != 'top-endpoints' || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21'))) && ((inputs.mode == 'runtime' && (inputs.fixture == 'W17' || inputs.fixture == 'W18' || inputs.fixture == 'W19')) || (inputs.mode == 'calibrate' && (inputs.fixture == 'U19' || inputs.fixture == 'U21' || inputs.fixture == 'W19')) || (inputs.mode == 'upgrade' && inputs.fixture == 'W19') || ((inputs.mode == 'passive-trace' || inputs.mode == 'search-route') && inputs.fixture == 'U21-DIAG' && inputs.direction_plan == 'standard'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -75,6 +76,7 @@ jobs:
           python3 -B tools/test_focus_pair.py
           python3 -B tools/test_upgrade.py
           python3 -B tools/test_passive_top_trace.py
+          python3 -B tools/test_search_route.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
@@ -125,13 +127,13 @@ jobs:
           export_environment_variables: false
 
       - name: Retrieve exactly one reviewed fixture
-        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate' || inputs.mode == 'passive-trace'
+        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate' || inputs.mode == 'passive-trace' || inputs.mode == 'search-route'
         env:
           DRIVE_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: python3 -B tools/fixture.py fetch "$RUNNER_TEMP/w17-private/fixture.apk"
 
       - name: Verify signed fixture bytes, signer, package, Leanback and ELF ABI
-        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate' || inputs.mode == 'passive-trace'
+        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate' || inputs.mode == 'passive-trace' || inputs.mode == 'search-route'
         run: python3 -B tools/fixture.py verify "$RUNNER_TEMP/w17-private/fixture.apk"
 
       - name: Fetch and verify the pinned TV.7 and U19 package pair
@@ -152,7 +154,7 @@ jobs:
           python3 -B tools/upgrade.py "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/w17-private"
 
       - name: Run exclusive Android TV checks
-        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate' || inputs.mode == 'passive-trace'
+        if: inputs.mode == 'runtime' || inputs.mode == 'calibrate' || inputs.mode == 'passive-trace' || inputs.mode == 'search-route'
         run: |
           umask 077
           python3 -B tools/runtime.py "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/w17-private"

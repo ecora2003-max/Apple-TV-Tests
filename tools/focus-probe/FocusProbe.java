@@ -27,12 +27,15 @@ public final class FocusProbe extends Instrumentation {
     private boolean calibration;
     private boolean rightOnly;
     private boolean endpoints;
+    private int routeProbe;
 
     @Override public void onCreate(Bundle input) {
         super.onCreate(input);
         nonce = input.getString("nonce", "");
         expected = input.getString("expected", "");
         survey = "1".equals(input.getString("survey", ""));
+        String route = input.getString("route_probe", "");
+        routeProbe = "1".equals(route) ? 1 : "2".equals(route) ? 2 : 0;
         String plan = input.getString("calibration", "");
         endpoints = "3".equals(plan);
         rightOnly = "2".equals(plan) || endpoints;
@@ -82,6 +85,7 @@ public final class FocusProbe extends Instrumentation {
         boolean complete;
         RiskSummary risks;
         Map<AccessibilityNodeInfo, Rect> bounds;
+        Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents;
         int region;
         Found(AccessibilityNodeInfo node, int reason, int method) {
             this.node = node;
@@ -264,6 +268,7 @@ public final class FocusProbe extends Instrumentation {
         }
         checked.complete = true;
         checked.bounds = bounds;
+        checked.parents = parents;
         if (calibration) checked.region = focusRegion(checked.node, parents);
         return checked;
     }
@@ -482,6 +487,10 @@ public final class FocusProbe extends Instrumentation {
     }
 
     @Override public void onStart() {
+        if (routeProbe != 0) {
+            probeRoute();
+            return;
+        }
         if (survey) {
             surveyWindow();
             return;
@@ -583,6 +592,72 @@ public final class FocusProbe extends Instrumentation {
             sendStatus(20 + Math.min(phase, calibration ? 3 : 1), failure);
             finish(Activity.RESULT_CANCELED, new Bundle());
         } catch (Exception unavailable) {
+            finish(Activity.RESULT_CANCELED, new Bundle());
+        }
+    }
+
+    private static String resource(AccessibilityNodeInfo node) {
+        String id = value(node.getViewIdResourceName());
+        String prefix = PACKAGE + ":id/";
+        return id.startsWith(prefix) ? id.substring(prefix.length()) : "";
+    }
+
+    private static boolean under(AccessibilityNodeInfo node, String id,
+                                 Map<AccessibilityNodeInfo, AccessibilityNodeInfo> parents) {
+        for (AccessibilityNodeInfo current = parents.get(node); current != null; current = parents.get(current)) {
+            if (id.equals(resource(current))) return true;
+        }
+        return false;
+    }
+
+    private static int routeRole(Found state, int requested) {
+        if (state.reason != 5 || state.node == null || state.method != 1 || !ordinary(state.node)) return 0;
+        if (state.region == WIDE_TOP) return 1;
+        if (requested != 2 || !state.node.isClickable()) return 0;
+        if ("dummyView".equals(resource(state.node)) && under(state.node, "floating_search_bar", state.parents)) {
+            return 2;
+        }
+        if (!under(state.node, "landing_search_recycler", state.parents)) return 0;
+        for (AccessibilityNodeInfo child : state.bounds.keySet()) {
+            String id = resource(child);
+            if (("search_landing_tile_image".equals(id) || "search_landing_tile_title".equals(id))
+                    && RiskSummary.above(state.node, child, state.parents)) return 3;
+        }
+        return 0;
+    }
+
+    private void probeRoute() {
+        try {
+            Bundle packet = new Bundle();
+            UiAutomation ui = observer();
+            Found previous = null;
+            int matches = 0, priorRole = 0;
+            for (int attempt = 1; attempt <= 6; attempt++) {
+                if (attempt > 1) SystemClock.sleep(180);
+                Found state = focus(ui, true);
+                int role = routeRole(state, routeProbe);
+                if (role == 0) {
+                    previous = null;
+                    matches = 0;
+                    if (state.reason == 19) break;
+                    continue;
+                }
+                matches = previous != null && role == priorRole && previous.node.equals(state.node) ? matches + 1 : 1;
+                previous = state;
+                priorRole = role;
+                if (matches == 3) {
+                    number(packet, "source", state.reason);
+                    number(packet, "method", state.method);
+                    number(packet, "attempts", attempt);
+                    number(packet, "role", role);
+                    number(packet, "clickable", state.node.isClickable() ? 1 : 0);
+                    number(packet, "confirmed_ns", SystemClock.elapsedRealtimeNanos());
+                    finish(Activity.RESULT_OK, packet);
+                    return;
+                }
+            }
+            finish(Activity.RESULT_CANCELED, packet);
+        } catch (RuntimeException unavailable) {
             finish(Activity.RESULT_CANCELED, new Bundle());
         }
     }
